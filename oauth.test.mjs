@@ -275,3 +275,22 @@ test("a rejected saved refresh opens sign-in while stdio stays available", async
     assert.equal((await client.callTool({ name: "sandbox_list", arguments: {} })).content[0].text, "boxes listed");
   } finally { await client?.close(); await f.close(); }
 });
+
+test("connection page follows the browser language", async () => {
+  const { connectionPage } = await import("./oauth.mjs");
+  for (const [header, lang, title] of [
+    ["ko-KR,ko;q=0.9,en;q=0.8", "ko", "연결됐어요"],
+    ["ko_KR", "ko", "연결됐어요"],
+    ["vi-VN,vi;q=0.9,en;q=0.8", "vi", "Đã kết nối"],
+    ["vi_VN", "vi", "Đã kết nối"],
+    ["ja,en;q=0.9", "ja", "接続しました"],
+    ["zh-TW,zh;q=0.9", "zh-Hant", "已連線"],
+    ["fr-FR", "en", "Connected"],
+    ["", "en", "Connected"],
+  ]) {
+    const page = connectionPage(header, true);
+    assert.ok(page.includes(`<html lang="${lang}">`) && page.includes(`<h1>${title}</h1>`), `${header}: ${page}`);
+  }
+  assert.ok(connectionPage("ko-KR", false).includes("<h1>연결하지 못했어요</h1>"));
+  assert.ok(connectionPage("vi", false).includes("<h1>Kết nối không thành công</h1>"));
+});

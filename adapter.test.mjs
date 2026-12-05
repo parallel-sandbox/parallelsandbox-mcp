@@ -517,7 +517,7 @@ test("連線一直開著卻沒有任何位元組：過了靜默上限就切掉�
   try {
     const { out, sec } = await timed(client.callTool({ name: "goes_silent", arguments: {} }));
     assert.equal(out.isError, true);
-    assert.match(out.content[0].text, /never came back.*no data from ParallelSandbox for \d+s.*sandbox_status/s);
+    assert.match(out.content[0].text, /never came back.*no data from Parallel Preview for \d+s.*sandbox_status/s);
     assert.ok(sec >= 1.4 && sec < 5, `靜默上限 1.5 秒，花了 ${sec}s`);
     const call = mcpCalls.findLast((c) => c.name === "goes_silent");
     const deadline = Date.now() + 2000;
@@ -580,7 +580,7 @@ test("control 的工具清單改版：送 tools/list_changed 叫 client 重抓",
 test("連線錯誤講清楚斷在哪一段與原因（err.cause）", () => {
   const err = new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo ENOTFOUND mcp.parallelsandbox.com"), { code: "ENOTFOUND" }) });
   const text = networkFailure(err);
-  assert.match(text, /^connection from this computer to ParallelSandbox \(.+\) failed: fetch failed \(ENOTFOUND: getaddrinfo ENOTFOUND mcp\.parallelsandbox\.com\)$/);
+  assert.match(text, /^connection from this computer to Parallel Preview \(.+\) failed: fetch failed \(ENOTFOUND: getaddrinfo ENOTFOUND mcp\.parallelsandbox\.com\)$/);
   assert.match(networkFailure(new Error("socket hang up")), /failed: socket hang up$/);
   assert.notEqual(toolsHash([{ name: "a" }]), toolsHash([{ name: "a", inputSchema: { required: ["goal"] } }]));
 });
@@ -621,7 +621,7 @@ test("回應送到一半被切（terminated）：唯讀的截圖自己重試一�
 
     const cut = await client.callTool({ name: "cuts_json", arguments: {} });
     assert.equal(cut.isError, true);
-    assert.match(cut.content[0].text, /never came back \(connection from this computer to ParallelSandbox .* failed: terminated.*sandbox_status/s);
+    assert.match(cut.content[0].text, /never came back \(connection from this computer to Parallel Preview .* failed: terminated.*sandbox_status/s);
     assert.equal(mcpCalls.filter((c) => c.name === "cuts_json").length, 1, "不能重試的不重跑");
   } finally {
     await client.close();

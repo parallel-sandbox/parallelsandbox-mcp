@@ -1,15 +1,15 @@
 {
-  "name": "parallelsandbox",
-  "description": "ParallelSandbox lines up the test builds your AI is developing in a row: you open one and use it, talk and circle what's wrong, and the AI makes the next version. That's how you iterate fast on your user experience.",
+  "name": "parallelpreview",
+  "description": "Parallel Preview puts the versions your AI hands over in one row on the web, nothing to install: open one, use it like a real user, talk and circle what's wrong, and the AI makes the next one. That's how you iterate fast on your user experience. Versions from tasks your AI runs at once all land there, and you can pass one waiting for you to someone else to try.",
   "owner": {
-    "name": "ParallelSandbox",
-    "url": "https://parallelsandbox.com"
+    "name": "Parallel Preview",
+    "url": "https://parallelpreview.com"
   },
   "plugins": [
     {
-      "name": "parallelsandbox",
+      "name": "parallelpreview",
       "source": "./",
-      "description": "ParallelSandbox lines up the test builds your AI is developing in a row: you open one and use it, talk and circle what's wrong, and the AI makes the next version. That's how you iterate fast on your user experience."
+      "description": "Parallel Preview puts the versions your AI hands over in one row on the web, nothing to install: open one, use it like a real user, talk and circle what's wrong, and the AI makes the next one. That's how you iterate fast on your user experience. Versions from tasks your AI runs at once all land there, and you can pass one waiting for you to someone else to try."
     }
   ]
 }

@@ -1,17 +1,17 @@
-// One-time onboarding: add ParallelSandbox's feedback hooks to a host's user settings.
-// `parallelsandbox-mcp install <claude-code|cursor|gemini|codex>`; idempotent, keeps other settings.
+// One-time onboarding: add Parallel Preview's feedback hooks to a host's user settings.
+// `parallelpreview-mcp install <claude-code|cursor|gemini|codex>`; idempotent, keeps other settings.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const MARK = "parallelsandbox-mcp hook";
+const MARK = "parallelpreview-mcp hook";
 const INDEX = join(dirname(fileURLToPath(import.meta.url)), "index.mjs");
 
 // The command that runs this same package: npx for npx installs (its cache path is not stable),
 // otherwise this exact checkout or global install.
 export function selfCommand(index = INDEX, node = process.execPath) {
-  return /[\\/]_npx[\\/]/.test(index) ? "npx -y parallelsandbox-mcp" : `"${node}" "${index}"`;
+  return /[\\/]_npx[\\/]/.test(index) ? "npx -y parallelpreview-mcp" : `"${node}" "${index}"`;
 }
 export const DEFAULT_COMMAND = selfCommand();
 
@@ -41,7 +41,7 @@ function hooksWritten(host, opts = {}) {
   try {
     const text = readFileSync(file, "utf8");
     if (!text.includes(`hook --host ${host}`)) return false;
-    // 舊版裝的 matcher 比現在少（例如還沒有草稿、架構圖、Schema 工具）就當成沒裝：重裝會換成現在的
+    // 裝的 matcher 跟現在的不一樣（例如還沒有草稿工具）就當成沒裝：重裝會換成現在的
     const matchers = Object.values(hostConfig(host, opts)?.add || {}).flat().map((e) => e.matcher).filter(Boolean);
     return matchers.every((m) => text.includes(m));
   } catch { return false; }
@@ -66,7 +66,7 @@ export function hostConfig(host, { command = DEFAULT_COMMAND, home = homedir(), 
   if (host === "claude-code") return {
     file: settingsFile("claude-code", { home, env }),
     add: {
-      PostToolUse: [{ matcher: "mcp__.*__sandbox_(review|report|draft|architecture|schema)", hooks: [{ type: "command", command: hook("claude-code"), asyncRewake: true, timeout: 604800 }] }],
+      PostToolUse: [{ matcher: "mcp__.*__sandbox_(review|report|draft)", hooks: [{ type: "command", command: hook("claude-code"), asyncRewake: true, timeout: 604800 }] }],
       SessionStart: [{ hooks: [{ type: "command", command: hook("claude-code"), asyncRewake: true, timeout: 604800 }] }],
     },
   };
@@ -80,7 +80,7 @@ export function hostConfig(host, { command = DEFAULT_COMMAND, home = homedir(), 
   if (host === "gemini") return {
     file: join(home, ".gemini", "settings.json"),
     add: {
-      AfterTool: [{ matcher: "sandbox_(review|draft|architecture|schema)", hooks: [{ type: "command", command: hook("gemini"), timeout: 30_000 }] }],
+      AfterTool: [{ matcher: "sandbox_(review|draft)", hooks: [{ type: "command", command: hook("gemini"), timeout: 30_000 }] }],
       AfterAgent: [{ hooks: [{ type: "command", command: hook("gemini"), timeout: 1_800_000 }] }],
     },
   };
@@ -89,16 +89,17 @@ export function hostConfig(host, { command = DEFAULT_COMMAND, home = homedir(), 
   if (host === "codex") return {
     file: settingsFile("codex", { home, env }),
     add: {
-      PostToolUse: [{ matcher: "mcp__.*__sandbox_(review|report|draft|architecture|schema)", hooks: [{ type: "command", command: hook("codex"), timeout: 30 }] }],
-      Stop: [{ hooks: [{ type: "command", command: hook("codex"), timeout: 1800, statusMessage: "ParallelSandbox: checking for App feedback" }] }],
+      PostToolUse: [{ matcher: "mcp__.*__sandbox_(review|report|draft)", hooks: [{ type: "command", command: hook("codex"), timeout: 30 }] }],
+      Stop: [{ hooks: [{ type: "command", command: hook("codex"), timeout: 1800, statusMessage: "Parallel Preview: checking for App feedback" }] }],
     },
   };
   return null;
 }
 
-const ours = (entry) => { const t = JSON.stringify(entry); return t.includes(MARK) || / hook --host (claude-code|cursor|gemini|codex)\b/.test(t); };
+// Hooks an earlier package (parallelsandbox-mcp) installed count as ours too, so installing replaces them.
+const ours = (entry) => { const t = JSON.stringify(entry); return t.includes(MARK) || t.includes("parallelsandbox-mcp hook") || / hook --host (claude-code|cursor|gemini|codex)\b/.test(t); };
 
-// Pure merge: drops earlier ParallelSandbox entries, appends the current ones.
+// Pure merge: drops earlier Parallel Preview entries, appends the current ones.
 export function mergeHooks(settings, config) {
   const out = { ...(settings || {}) };
   if (config.cursor) out.version ??= 1;
@@ -127,7 +128,7 @@ export function installMain(argv = process.argv.slice(2)) {
   const opt = (name) => { const i = argv.indexOf(`--${name}`); return i > 0 ? argv[i + 1] : undefined; };
   const result = install(host, { ...(opt("command") ? { command: opt("command") } : {}), ...(opt("home") ? { home: opt("home") } : {}) });
   console.log(JSON.stringify(result, null, 2));
-  if (result.changed) console.log("Installed. ParallelSandbox reviews requested from now on return App feedback to the conversation that asked for them.");
+  if (result.changed) console.log("Installed. Parallel Preview reviews requested from now on return App feedback to the conversation that asked for them.");
   if (result.changed && host === "codex") console.log("Codex shows \"Hooks need review\" the next time it starts a conversation: choose \"Trust all and continue\" once.");
   return 0;
 }
@@ -139,17 +140,17 @@ export function installNote(clientName, opts = {}) {
   const command = `${DEFAULT_COMMAND} install ${host}`;
   if (host === "codex" && hooksWritten(host, opts)) return {
     host, installed: true, trusted: false, command,
-    usage: "ParallelSandbox setup step for this conversation (not done yet): ParallelSandbox's Codex hooks are installed but Codex has not been told to trust them, so App feedback does not return to this conversation. Ask the person to trust them once: Codex shows \"Hooks need review\" when it starts a conversation (or /hooks in Codex CLI); they choose \"Trust all and continue\".",
+    usage: "Parallel Preview setup step for this conversation (not done yet): Parallel Preview's Codex hooks are installed but Codex has not been told to trust them, so App feedback does not return to this conversation. Ask the person to trust them once: Codex shows \"Hooks need review\" when it starts a conversation (or /hooks in Codex CLI); they choose \"Trust all and continue\".",
   };
   return {
     host, installed: false, command,
-    usage: `ParallelSandbox setup step for this conversation (not done yet): App feedback returns to this conversation only after ParallelSandbox's ${host} hooks are in the person's user settings. Changing their settings needs their consent, so ask them now, in this conversation, whether you may run this once: ${command}\nIt only adds ParallelSandbox's hooks to those settings, keeps a backup of the previous file and can be run again safely.`,
+    usage: `Parallel Preview setup step for this conversation (not done yet): App feedback returns to this conversation only after Parallel Preview's ${host} hooks are in the person's user settings. Changing their settings needs their consent, so ask them now, in this conversation, whether you may run this once: ${command}\nIt only adds Parallel Preview's hooks to those settings, keeps a backup of the previous file and can be run again safely.`,
   };
 }
 
 // The same step for a review that already exists. Claude Code and Cursor reload hooks while running;
 // Gemini CLI reads them only when it starts.
-// id is the box of a review card. A design version (sandbox_draft／sandbox_architecture／sandbox_schema, id dsn_…)
+// id is the box of a review card. A design version (sandbox_draft, id dsn_…)
 // has no box and is not a review card: sandbox_review cannot re-register it, so only versions drawn after the install
 // return on their own.
 export function reviewInstallNote(clientName, { id, reviewId }, opts = {}) {
@@ -170,8 +171,8 @@ export function setupInstructions(opts = {}) {
   if (!missing.length) return "";
   const names = { "claude-code": "Claude Code", cursor: "Cursor", gemini: "Gemini CLI", codex: "Codex" };
   return [
-    "App feedback setup: feedback the person submits in the ParallelSandbox App returns to the conversation that requested the review. The following clients need ParallelSandbox's hooks in the person's user settings, once per machine; the command changes their settings, so it runs only with their consent:",
+    "App feedback setup: feedback the person submits in the Parallel Preview App returns to the conversation that requested the review. The following clients need Parallel Preview's hooks in the person's user settings, once per machine; the command changes their settings, so it runs only with their consent:",
     ...missing.map((h) => `- ${names[h]}: ${DEFAULT_COMMAND} install ${h}`),
-    "The command only adds ParallelSandbox's hooks to that client's user settings, keeps a backup of the previous file and can be run again safely. Claude Code and Cursor apply them to the running conversation; Gemini CLI applies them from its next start; Codex from its next conversation, after the person trusts them once (\"Hooks need review\": \"Trust all and continue\").",
+    "The command only adds Parallel Preview's hooks to that client's user settings, keeps a backup of the previous file and can be run again safely. Claude Code and Cursor apply them to the running conversation; Gemini CLI applies them from its next start; Codex from its next conversation, after the person trusts them once (\"Hooks need review\": \"Trust all and continue\").",
   ].join("\n");
 }

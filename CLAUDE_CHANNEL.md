@@ -1,19 +1,19 @@
 # Claude Code native feedback channel
 
 > Claude Code feedback delivery now uses an `asyncRewake` hook (README, "Feedback back to the original conversation";
-> `npx -y parallelsandbox-mcp install claude-code`). This channel experiment is unchanged and not needed for it.
+> `npx -y parallelpreview-mcp install claude-code`). This channel experiment is unchanged and not needed for it.
 
 This development integration does not currently support automatic Claude feedback routing. Its isolated protocol tests pass; authenticated native idle wake-up and native queue isolation across `/clear` or `/resume` have not been verified. The current adapter therefore refuses feedback binding and polling, including after a successful channel activation challenge. Saved reports remain readable with `sandbox_report`. The integration does not open another conversation, run a headless `--resume`, or keep an AI tool call waiting to imitate a wake-up.
 
-During Claude's channels research preview, installing an MCP server or plugin alone does not activate inbound events. ParallelSandbox is a custom channel and requires explicit startup opt-in and Claude's development-channel confirmation:
+During Claude's channels research preview, installing an MCP server or plugin alone does not activate inbound events. Parallel Preview is a custom channel and requires explicit startup opt-in and Claude's development-channel confirmation:
 
 ```sh
 claude --dangerously-load-development-channels server:parallelsandbox-channel
 ```
 
-For an existing session, pass its exact UUID with `--resume` when restarting with that explicit opt-in. Do not use `--continue`, `--fork-session`, or `--bg` to choose the feedback destination. No global Claude configuration is changed by this package. Do not configure a second ordinary ParallelSandbox MCP server (or the plugin) in the same session.
+For an existing session, pass its exact UUID with `--resume` when restarting with that explicit opt-in. Do not use `--continue`, `--fork-session`, or `--bg` to choose the feedback destination. No global Claude configuration is changed by this package. Do not configure a second ordinary Parallel Preview MCP server (or the plugin) in the same session.
 
-Since 0.7.5 the published plugin (`.claude-plugin/`, `.mcp.json`) no longer opts into this channel: it starts the pinned npm release as an ordinary adapter, so feedback uses the `asyncRewake` hook route. To try the channel, run a local checkout (with its dependencies installed) as a separate stdio server with `PSBX_FEEDBACK_HOST=claude-code`, for example `claude mcp add parallelsandbox-channel --env PSBX_FEEDBACK_HOST=claude-code -- node /path/to/parallelsandbox-mcp/index.mjs`, and start Claude with `--dangerously-load-development-channels server:parallelsandbox-channel`. Ordinary adapter installations do not opt into the channel automatically.
+Since 0.7.5 the published plugin (`.claude-plugin/`, `.mcp.json`) no longer opts into this channel: it starts the pinned npm release as an ordinary adapter, so feedback uses the `asyncRewake` hook route. To try the channel, run a local checkout (with its dependencies installed) as a separate stdio server with `PSBX_FEEDBACK_HOST=claude-code`, for example `claude mcp add parallelpreview-channel --env PSBX_FEEDBACK_HOST=claude-code -- node /path/to/parallelpreview-mcp/index.mjs`, and start Claude with `--dangerously-load-development-channels server:parallelsandbox-channel`. Ordinary adapter installations do not opt into the channel automatically.
 
 Claude Code introduced channels in 2.1.80. Availability is controlled by Claude authentication and research-preview rollout. Team/Enterprise administrators must explicitly permit channels. The currently inspected 2.1.114 client requires claude.ai authentication; current official documentation also supports a Console API key on newer clients. Bedrock, Google Cloud Agent Platform, and Foundry are outside the documented support. A model proxy is not evidence that the channel authentication gate is satisfied.
 

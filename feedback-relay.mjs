@@ -5,7 +5,7 @@
 //               and starts the relay. A design version (dsn_…) has no box: its feedback is bound, claimed and read
 //               by reviewId and reportId alone.
 //   host     -> tells which conversation owns the review:
-//                 Codex: tools/call _meta.threadId (the adapter records it in the ticket); with ParallelSandbox's
+//                 Codex: tools/call _meta.threadId (the adapter records it in the ticket); with Parallel Preview's
 //                        Codex hooks installed and trusted, its PostToolUse hook also attaches that thread
 //                 Claude Code, Cursor, Gemini CLI: their after-tool hook attaches its session id
 //   relay    -> registers a feedback consumer per conversation, claims App reports, delivers:
@@ -54,7 +54,7 @@ export const CAPABILITIES = Object.freeze({ codex: "codex/thread-queue", "claude
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const sha = (...parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 export const defaultFeedbackDir = (env = process.env) => env.PSBX_FEEDBACK_DIR || join(homedir(), ".cache", "parallelsandbox", "feedback");
-// A design version (sandbox_draft／sandbox_architecture／sandbox_schema, id dsn_…) belongs to the account and the
+// A design version (sandbox_draft, id dsn_…) belongs to the account and the
 // conversation that drew it, not to a box, even when the tool was given a box id.
 export const isDesignVersion = (reviewId) => typeof reviewId === "string" && reviewId.startsWith("dsn_");
 // The box a review's feedback goes with: none for a design version.
@@ -181,13 +181,13 @@ async function psParent(pid) {
 // is plain text. The conversation reads the complete report through its own MCP connection.
 export function followUpText(event) {
   if (isDesignVersion(event.reviewId)) return [
-    `[ParallelSandbox] The person sent feedback in the ParallelSandbox app on design version ${event.reviewId}. Call the parallelsandbox sandbox_report tool with exactly ${JSON.stringify(reportArgs(event))} to read it, change what they asked, then call the same design tool again with the same topic for the next version.`,
-    "This message was delivered automatically by ParallelSandbox; it contains no feedback content.",
+    `[Parallel Preview] The person sent feedback in the Parallel Preview app on design version ${event.reviewId}. Call the Parallel Preview sandbox_report tool with exactly ${JSON.stringify(reportArgs(event))} to read it, change what they asked, then call the same design tool again with the same topic for the next version.`,
+    "This message was delivered automatically by Parallel Preview; it contains no feedback content.",
   ].join("\n");
   return [
-    `[ParallelSandbox] The person submitted feedback from the ParallelSandbox App for review ${event.reviewId} on box ${event.boxId}.`,
-    `Call the parallelsandbox sandbox_report tool with exactly ${JSON.stringify(reportArgs(event))} to read the complete report (text, annotated images, recordings and timed transcripts), then handle it in this conversation.`,
-    "This message was delivered automatically by ParallelSandbox; it contains no feedback content.",
+    `[Parallel Preview] The person submitted feedback from the Parallel Preview App for review ${event.reviewId} on box ${event.boxId}.`,
+    `Call the Parallel Preview sandbox_report tool with exactly ${JSON.stringify(reportArgs(event))} to read the complete report (text, annotated images, recordings and timed transcripts), then handle it in this conversation.`,
+    "This message was delivered automatically by Parallel Preview; it contains no feedback content.",
   ].join("\n");
 }
 
@@ -226,7 +226,7 @@ export function createFeedbackRoute({ apiUrl, mcpUrl, agentId, authorizedFetch, 
         if (prev.credKey === credKey) await spawnRelay({ dir, credKey, env, log });
         log(`feedback: review ${reviewId}${boxId ? ` on box ${boxId}` : ""} was opened by another agent; its App feedback keeps returning to the conversation that opened it`);
         return { automatic: false, host: prev.codex ? "codex" : (prev.client || "unknown"), route: "original conversation", reason: "opened_by_another_agent",
-          note: "This review was opened by another conversation, or by this one before its ParallelSandbox connection restarted. Its App feedback keeps returning to the conversation that opened it; if no follow-up arrives here, read a submitted report with sandbox_report." };
+          note: "This review was opened by another conversation, or by this one before its Parallel Preview connection restarted. Its App feedback keeps returning to the conversation that opened it; if no follow-up arrives here, read a submitted report with sandbox_report." };
       }
       const ticket = { ...(boxId ? { boxId } : {}), reviewId, agentId, apiUrl: api, mcpUrl, credKey, client: clientName || "", createdAt: Date.now(), expiresAt: Date.now() + TICKET_LIFETIME_MS };
       const threadId = codexThreadId(meta, clientName);
@@ -317,7 +317,7 @@ export function attachReview({ dir = defaultFeedbackDir(), host, session, boxId,
 }
 
 // Claude Code runs a turn's asyncRewake hook once: when one turn opens several reviews or design versions
-// (a draft, then its architecture), only the first one's hook attaches (Claude Code 2.1.310). One stdio adapter
+// (two drafts, or a draft and a review), only the first one's hook attaches (Claude Code 2.1.310). One stdio adapter
 // serves one Claude Code conversation, so that conversation's waiter also attaches the other tickets its adapter
 // (the same agentId) wrote. Other hosts may share an adapter between conversations and keep attaching per hook.
 export function attachSiblings({ dir = defaultFeedbackDir(), host, session }) {

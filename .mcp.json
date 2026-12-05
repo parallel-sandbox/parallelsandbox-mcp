@@ -1,8 +1,11 @@
 {
   "mcpServers": {
-    "parallelsandbox": {
+    "parallelpreview": {
       "command": "npx",
-      "args": ["-y", "parallelsandbox-mcp@0.8.3"]
+      "args": [
+        "-y",
+        "parallelpreview-mcp@0.9.0"
+      ]
     }
   }
 }

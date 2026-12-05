@@ -13,14 +13,14 @@ used by the native integration tests.
 
 Each runner uses a new private native configuration directory. Logging in to a different global CLI directory does
 not establish authentication in this session. Existing subscription OAuth credentials are not silently copied there;
-that authentication route requires an explicit session-local setup and separate verification. ParallelSandbox's own
+that authentication route requires an explicit session-local setup and separate verification. Parallel Preview's own
 OAuth sign-in or `PARALLELSANDBOX_API_KEY` authenticates its tools, separately from the AI provider.
 
 ```bash
-parallelsandbox-agent start --provider codex --cli /absolute/path/to/codex \
+parallelpreview-agent start --provider codex --cli /absolute/path/to/codex \
   --cwd /absolute/path/to/project --prompt-file /absolute/path/to/request.txt
-parallelsandbox-agent status --session /the/exact/returned/session-directory
-parallelsandbox-agent send --session /the/exact/returned/session-directory --prompt "Continue with this change."
+parallelpreview-agent status --session /the/exact/returned/session-directory
+parallelpreview-agent send --session /the/exact/returned/session-directory --prompt "Continue with this change."
 ```
 
 Use `claude-code` or `gemini` and that provider's absolute executable for the other drivers. The returned directory is
@@ -28,8 +28,7 @@ private, including the local control socket, native history, report contents and
 copy it into a repository or share its configuration. Native CLI versions must support headless JSON output and exact
 session resume.
 
-The original AI calls `sandbox_review`, or draws a design version with `sandbox_draft`, `sandbox_architecture` or
-`sandbox_schema` (a design needs no box). Its MCP adapter registers that exact review with the supervisor. The App can
+The original AI calls `sandbox_review`, or draws a design version with `sandbox_draft` (a design needs no box). Its MCP adapter registers that exact review with the supervisor. The App can
 submit after the AI's turn exits: the supervisor remains running, claims the durable report, and starts the next native
 turn. If a turn is still running, the report waits until that native writer exits. Reports from a different review or
 session are never redirected to the latest open conversation.
@@ -47,12 +46,12 @@ Gemini headless execution also requires a trusted workspace. Set `GEMINI_CLI_TRU
 explicit choice and restores the CLI's actual environment variable on recovery; it does not silently trust an untrusted
 project. Native CLI trust configuration in this session's private directory is another explicit setup option.
 
-Claude and Codex authorize the ParallelSandbox report, review and status tools for the registered handoff by default.
+Claude and Codex authorize the Parallel Preview report, review and status tools for the registered handoff by default.
 Codex writes per-tool approval grants because headless execution cannot answer an MCP approval prompt. Override
 `PSBX_CODEX_ALLOWED_MCP_TOOLS` with exact comma-separated tool names, or an empty value to grant none; the saved
 grant is reused on recovery. Other MCP tools keep their native permission rules. If the task requires editing in Claude,
 grant the native tools in the session profile, for example
-`PSBX_CLAUDE_ALLOWED_TOOLS=Read,Write,Edit,mcp__parallelsandbox__sandbox_report,mcp__parallelsandbox__sandbox_review,mcp__parallelsandbox__sandbox_status`.
+`PSBX_CLAUDE_ALLOWED_TOOLS=Read,Write,Edit,mcp__parallelpreview__sandbox_report,mcp__parallelpreview__sandbox_review,mcp__parallelpreview__sandbox_status`.
 The runner does not bypass provider permissions. Native permission denials appear in the session status; an acknowledged
 report proves delivery and a completed native turn, rather than completion of every requested action.
 

@@ -425,7 +425,7 @@ test("installing Codex hooks: ~/.codex/hooks.json gets PostToolUse and Stop, and
   const env = { CODEX_HOME: join(home, "cx") };
   const config = hostConfig("codex", { home, env, command: "psbx" });
   assert.equal(config.file, join(home, "cx", "hooks.json"));
-  assert.equal(config.add.PostToolUse[0].matcher, "mcp__.*__sandbox_(review|report|draft|architecture|schema)");
+  assert.equal(config.add.PostToolUse[0].matcher, "mcp__.*__sandbox_(review|report|draft)");
   assert.equal(config.add.Stop[0].hooks[0].command, "psbx hook --host codex");
   assert.ok(config.add.Stop[0].hooks[0].timeout >= 1500, "room for the 20-minute hold");
   assert.equal(install("codex", { home, env, command: "psbx" }).changed, true);
@@ -641,7 +641,7 @@ test("usage note appears only for a hook host without hooks, and disappears afte
   install("codex", { home, env, command: "psbx" });
   trustCodexHooks(env.CODEX_HOME);
   assert.equal(setupInstructions({ home, env }), "", "nothing to say once every client is set up");
-  assert.equal(selfCommand("/u/.npm/_npx/abc/node_modules/parallelsandbox-mcp/index.mjs"), "npx -y parallelsandbox-mcp");
+  assert.equal(selfCommand("/u/.npm/_npx/abc/node_modules/parallelpreview-mcp/index.mjs"), "npx -y parallelpreview-mcp");
   assert.equal(selfCommand("/src/pkg/index.mjs", "/bin/node"), '"/bin/node" "/src/pkg/index.mjs"');
 });
 
@@ -661,22 +661,22 @@ test("the Claude Code route never runs inside Cursor or another client that load
   assert.equal(mailFor({ dir, host: "claude-code", session: "s1" }).length, 1);
 });
 
-// 草稿、架構圖、Schema 的每一版跟交件一樣回原對話：各家掛勾都要認得這三個工具，舊版裝的掛勾要被當成沒裝、提示重裝。
-test("design tools route feedback like sandbox_review, and older hook installs ask to be reinstalled", () => {
+// 草稿的每一版跟交件一樣回原對話：各家掛勾都要認得 sandbox_draft，舊版裝的掛勾要被當成沒裝、提示重裝。
+test("sandbox_draft routes feedback like sandbox_review, and older hook installs ask to be reinstalled", () => {
   const home = tmp();
   const env = { CLAUDE_CONFIG_DIR: join(home, "cfg") };
   for (const host of ["claude-code", "gemini"]) {
     const matcher = Object.values(hostConfig(host, { home, env }).add).flat().map((e) => e.matcher).filter(Boolean)[0];
-    for (const tool of ["sandbox_review", "sandbox_draft", "sandbox_architecture", "sandbox_schema"]) {
+    for (const tool of ["sandbox_review", "sandbox_draft"]) {
       assert.match(`mcp__parallelsandbox__${tool}`, new RegExp(matcher), `${host} matcher covers ${tool}`);
     }
   }
   install("claude-code", { home, env, command: "psbx" });
   assert.equal(hooksInstalled("claude-code", { home, env }), true);
   const file = join(home, "cfg", "settings.json");
-  const old = readFileSync(file, "utf8").replace("sandbox_(review|report|draft|architecture|schema)", "sandbox_(review|report)");
+  const old = readFileSync(file, "utf8").replace("sandbox_(review|report|draft)", "sandbox_(review|report)");
   writeFileSync(file, old);
-  assert.equal(hooksInstalled("claude-code", { home, env }), false, "an install from before the design tools is not current");
+  assert.equal(hooksInstalled("claude-code", { home, env }), false, "an install from before sandbox_draft is not current");
   install("claude-code", { home, env, command: "psbx" });
   assert.equal(hooksInstalled("claude-code", { home, env }), true);
 });
@@ -743,13 +743,13 @@ test("design feedback without a box: binds without boxId, wakes with the design 
   assert.equal(ticketKey("box-1", "dsn_abc123"), ticketKey(undefined, "dsn_abc123"), "a design ticket never depends on a box");
   const claude = { session_id: "S1", transcript_path: "/x/S1.jsonl" };
   assert.equal(await runHook({ host: "claude-code", dir, env: { CLAUDE_CODE_SESSION_ID: "S1" }, foreground: async () => true,
-    raw: { ...claude, hook_event_name: "PostToolUse", tool_name: "mcp__parallelsandbox__sandbox_architecture", tool_input: { topic: "checkout" }, tool_response: designResult({ outcome: "report" }) } }), 0);
+    raw: { ...claude, hook_event_name: "PostToolUse", tool_name: "mcp__parallelsandbox__sandbox_draft", tool_input: { topic: "checkout" }, tool_response: designResult({ outcome: "report" }) } }), 0);
   const be = backend([{ designId: "dsg_abc", reviewId: "dsn_abc123", reportId: RID }]);
   await runRelay({ dir, credKey: ticket.credKey, fetchImpl: be.fetchImpl, once: true, print: () => {} });
   assert.deepEqual(be.calls[0].body, { consumerId: be.bound.get("dsn_abc123"), reviewId: "dsn_abc123", host: "claude-code", capability: "claude-code/async-rewake" });
   const [entry] = mailFor({ dir, host: "claude-code", session: "S1" });
   assert.equal("boxId" in entry.mail, false);
-  assert.equal(entry.mail.text.split("\n")[0], `[ParallelSandbox] The person sent feedback in the ParallelSandbox app on design version dsn_abc123. Call the parallelsandbox sandbox_report tool with exactly {"reportId":"${RID}"} to read it, change what they asked, then call the same design tool again with the same topic for the next version.`);
+  assert.equal(entry.mail.text.split("\n")[0], `[Parallel Preview] The person sent feedback in the Parallel Preview app on design version dsn_abc123. Call the Parallel Preview sandbox_report tool with exactly {"reportId":"${RID}"} to read it, change what they asked, then call the same design tool again with the same topic for the next version.`);
   let err = "";
   assert.equal(await runHook({ host: "claude-code", dir, env: { CLAUDE_CODE_SESSION_ID: "S1" }, foreground: async () => false,
     raw: { ...claude, hook_event_name: "SessionStart", source: "resume" }, err: (s) => { err += s; } }), 2);

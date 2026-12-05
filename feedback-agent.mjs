@@ -42,8 +42,8 @@ try {
       nativeProfile: captureNativeProfile(opts.provider),
       socketPath: join(stateDir, "host.sock"), token: randomBytes(32).toString("hex"),
       agentId: randomBytes(12).toString("base64url"), adapterPath: join(here, "index.mjs"),
-      apiUrl: process.env.PARALLELSANDBOX_API_URL || "https://api.parallelsandbox.com",
-      mcpUrl: process.env.PARALLELSANDBOX_MCP_URL || "https://mcp.parallelsandbox.com/mcp"};
+      apiUrl: process.env.PARALLELSANDBOX_API_URL || "https://api.parallelpreview.com",
+      mcpUrl: process.env.PARALLELSANDBOX_MCP_URL || "https://mcp.parallelpreview.com/mcp"};
     savePrivate(join(stateDir, "config.json"), config);
     const log = openSync(join(stateDir, "host.log"), "a", 0o600);
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "serve", "--config", join(stateDir, "config.json")], {

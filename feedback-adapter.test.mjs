@@ -146,7 +146,7 @@ test("a Codex design version without a box id carries its binding token; a revie
   const env = {PSBX_CODEX_CLI: "/unit/codex", PSBX_CODEX_HOST_SOCKET: "/unit/socket", PSBX_CODEX_FEEDBACK_DIR: stateDir};
   const f = await adapterFixture("codex", env, design);
   try {
-    const result = await f.call("tools/call", {name: "sandbox_architecture", arguments: {topic: "fixture", nodes: [], edges: []}});
+    const result = await f.call("tools/call", {name: "sandbox_draft", arguments: {topic: "fixture", boards: []}});
     const token = result._meta?.psbxCodexFeedback?.token;
     assert.match(token, /^[a-f0-9]{48}$/);
     const ticket = JSON.parse(await readFile(join(stateDir, (await readdir(stateDir)).find(name => name.endsWith(".ticket.json"))), "utf8"));

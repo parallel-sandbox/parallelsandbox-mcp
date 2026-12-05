@@ -19,7 +19,7 @@ import { promisify } from "node:util";
 import { alive, attachReview, attachSiblings, parentOf, defaultFeedbackDir, dirWatch, isDesignVersion, mailFor, orNull, paths, privateDir, readJson, sessionExpectsFeedback, sessionKey, takeMail, ticketKey, waiterPidFile, waiterRunning } from "./feedback-relay.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const REVIEW_TOOL = /sandbox_(review|draft|architecture|schema)$/;
+const REVIEW_TOOL = /sandbox_(review|draft)$/;
 
 // sandbox_review results are MCP content; the JSON payload may sit in text blocks, nested
 // objects or a JSON string, depending on the host.

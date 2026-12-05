@@ -266,15 +266,13 @@ test("an explicitly supplied host UI request handler can answer its own approval
 });
 
 // 設計的一版不屬於箱子：工具沒給箱子 id、結果沒有 id，照樣綁、領、只用 reportId 讀、ack。
-const designHook = (token = "ticket-secret", toolInput = {}, tool = "sandbox_draft") => ({ hook_event_name: "PostToolUse", tool_name: `mcp__parallelsandbox__${tool}`, session_id: "original-thread", cwd: "/work/project", tool_input: { topic: "checkout", ...toolInput }, tool_response: { _meta: { psbxCodexFeedback: { token } }, content: [{ type: "text", text: JSON.stringify({ ok: true, designId: "dsg_1", reviewId: "dsn_1", kind: "draft", topic: "checkout", version: 1 }) }] } });
+const designHook = (token = "ticket-secret", toolInput = {}) => ({ hook_event_name: "PostToolUse", tool_name: "mcp__parallelsandbox__sandbox_draft", session_id: "original-thread", cwd: "/work/project", tool_input: { topic: "checkout", ...toolInput }, tool_response: { _meta: { psbxCodexFeedback: { token } }, content: [{ type: "text", text: JSON.stringify({ ok: true, designId: "dsg_1", reviewId: "dsn_1", kind: "draft", topic: "checkout", version: 1 }) }] } });
 
-test("design tools bind trusted parent session metadata like sandbox_review, with or without a box id", () => {
+test("sandbox_draft binds trusted parent session metadata like sandbox_review, with or without a box id", () => {
   const ticket = { reviewId: "dsn_1", token: "ticket-secret" };
-  for (const tool of ["sandbox_draft", "sandbox_architecture", "sandbox_schema"]) {
-    const value = reviewHookBinding(designHook("ticket-secret", {}, tool), ticket);
-    assert.equal(value?.sessionId, "original-thread", tool);
-    assert.equal(Object.hasOwn(value, "boxId"), false, tool);
-  }
+  const value = reviewHookBinding(designHook("ticket-secret", {}), ticket);
+  assert.equal(value?.sessionId, "original-thread");
+  assert.equal(Object.hasOwn(value, "boxId"), false);
   assert.equal(reviewHookBinding(designHook("ticket-secret", { id: "box-1" }), ticket)?.sessionId, "original-thread", "a box the tool was given does not change the design binding");
   assert.throws(() => reviewHookBinding(designHook(), { ...ticket, reviewId: "dsn_2" }), /does not match/);
 });

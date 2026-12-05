@@ -1,35 +1,34 @@
-# parallelsandbox-mcp
+# parallelpreview-mcp
 
 [![parallel-sandbox/parallelsandbox-mcp MCP server](https://glama.ai/mcp/servers/parallel-sandbox/parallelsandbox-mcp/badges/score.svg)](https://glama.ai/mcp/servers/parallel-sandbox/parallelsandbox-mcp)
-[![ParallelSandbox MCP connector](https://glama.ai/mcp/connectors/com.parallelsandbox/parallelsandbox/badges/score.svg)](https://glama.ai/mcp/connectors/com.parallelsandbox/parallelsandbox)
 
-ParallelSandbox lines up the test builds your AI is working on, side by side. Open any build and use it like a real user. When something is off, just say it and circle it on the screen. Your feedback goes straight to the AI that built it, and the next version comes back for you to try. Use, talk, circle, repeat: that is how you iterate your app's user experience fast.
+Parallel Preview puts the versions your AI hands over in one row on the web, nothing to install: open one, use it like a real user, talk and circle what's wrong, and the AI makes the next one. That's how you iterate fast on your user experience. Versions from tasks your AI runs at once all land there, and you can pass one waiting for you to someone else to try.
 
-This package is the local stdio adapter that connects your AI to ParallelSandbox, and it can send a folder from your machine, including changes you have not committed yet.
+This package is the local stdio adapter that connects your AI to Parallel Preview, and it can send a folder from your machine, including changes you have not committed yet.
 
-stdio adapter for the ParallelSandbox MCP server. It exposes the same tools as `https://mcp.parallelsandbox.com/mcp`
+stdio adapter for the Parallel Preview MCP server. It exposes the same tools as `https://mcp.parallelpreview.com/mcp`
 (`sandbox_*`, `logs_*`), signing in with OAuth, and implements `sandbox_sync` and `sandbox_pull`
 locally: an agent can upload its working directory into a box without committing, and write files from the box back to
-its machine. Version 0.4.0 and later opens the browser to sign in and allow the connection. No API key is needed.
+its machine. It opens the browser to sign in and allow the connection. No API key is needed.
 
 ## Use
 
 ```bash
-npx -y parallelsandbox-mcp
+npx -y parallelpreview-mcp
 ```
 
 Claude Code:
 
 ```bash
-claude mcp add parallelsandbox -- npx -y parallelsandbox-mcp
+claude mcp add parallelpreview -- npx -y parallelpreview-mcp
 ```
 
 Any other MCP client: run the command above as a stdio server.
 
-Claude Code plugin (the adapter at this release, plus the ParallelSandbox skill):
+Claude Code plugin (the adapter at this release, plus the Parallel Preview skill):
 
 ```bash
-/plugin install parallelsandbox --marketplace parallel-sandbox/parallelsandbox-mcp
+/plugin install parallelpreview --marketplace parallel-sandbox/parallelsandbox-mcp
 ```
 
 Gemini CLI extension (the same adapter and skill):
@@ -38,14 +37,14 @@ Gemini CLI extension (the same adapter and skill):
 gemini extensions install https://github.com/parallel-sandbox/parallelsandbox-mcp
 ```
 
-The skill alone, for any agent that reads skills (`skills/parallelsandbox/SKILL.md`, also at
-https://parallelsandbox.com/skill/SKILL.md):
+The skill alone, for any agent that reads skills (`skills/parallelpreview/SKILL.md`, also at
+https://parallelpreview.com/skill/SKILL.md):
 
 ```bash
 npx skills add parallel-sandbox/parallelsandbox-mcp
 ```
 
-The plugin and the extension start `npx -y parallelsandbox-mcp@<version>`, pinned to the release they come with.
+The plugin and the extension start `npx -y parallelpreview-mcp@<version>`, pinned to the release they come with.
 
 The first connection starts immediately, then opens the browser for OAuth. Until sign-in finishes, the
 `parallelsandbox_connect` tool returns the sign-in link. Afterwards the adapter announces its sandbox and log tools;
@@ -61,7 +60,7 @@ OAuth (run `/mcp` in Claude Code afterwards; no key needed). Over plain HTTP tho
 they read and write files on your machine:
 
 ```bash
-claude mcp add --transport http parallelsandbox https://mcp.parallelsandbox.com/mcp
+claude mcp add --transport http parallelpreview https://mcp.parallelpreview.com/mcp
 ```
 
 ## Environment
@@ -71,8 +70,8 @@ claude mcp add --transport http parallelsandbox https://mcp.parallelsandbox.com/
 | `PARALLELSANDBOX_API_KEY` | unset | Optional existing API key; skips OAuth |
 | `PARALLELSANDBOX_AUTH_DIR` | `~/.parallelsandbox` | OAuth token files and locks |
 | `PARALLELSANDBOX_NO_BROWSER` | unset | Set to `1` to get the sign-in link without opening a browser |
-| `PARALLELSANDBOX_MCP_URL` | `https://mcp.parallelsandbox.com/mcp` | MCP endpoint |
-| `PARALLELSANDBOX_API_URL` | `https://api.parallelsandbox.com` | REST base used by `sandbox_sync` |
+| `PARALLELSANDBOX_MCP_URL` | `https://mcp.parallelpreview.com/mcp` | MCP endpoint |
+| `PARALLELSANDBOX_API_URL` | `https://api.parallelpreview.com` | REST base used by `sandbox_sync` |
 | `PSBX_TOOL_TIMEOUT_SEC` | `60` | The MCP host’s configured absolute tool deadline in seconds; used to declare a safe review wait (default 25 seconds, maximum 1800) |
 | `PSBX_ADAPTER_SILENCE_MS` | `75000` | How long a call's connection may stay silent before the adapter gives up on it (see Timeouts) |
 | `PSBX_FEEDBACK_HOST` | unset | Development feedback bridge: `claude-code` or `codex`; ordinary MCP connections remain unchanged |
@@ -137,7 +136,7 @@ the reverse of `sandbox_sync`: `path` `app/dist` with `localPath` `/abs/dist` gi
 files written, and `paths`, the first 50 of them. Pass `"extract": false` to keep the tar.gz
 as one file instead; it holds the directory itself as its top entry. Relative paths resolve the same way as for
 `sandbox_sync`; `dest` is accepted as another name for `localPath`. Only the local copy stays: the hand-off copy on
-ParallelSandbox's side is deleted after about a day.
+Parallel Preview's side is deleted after about a day.
 
 Extracting merges into what is already in `localPath`. `"clean": true` makes it exactly the box's directory instead: the
 archive is unpacked next to it first and swapped in only when that succeeds, and the result's `removed` counts the local
@@ -175,7 +174,7 @@ The waiting-tool route lasts for that active call. Registered native sessions us
 
 ## Continue after the AI finishes
 
-`parallelsandbox-agent` runs a persistent supervisor for a registered native Claude Code, Codex or Gemini CLI session.
+`parallelpreview-agent` runs a persistent supervisor for a registered native Claude Code, Codex or Gemini CLI session.
 The first prompt and every subsequent prompt use that provider's native conversation history. A review created in that
 session registers its box and review with the same supervisor. After an App report is submitted, the supervisor claims
 it, waits until the current native turn has exited, and resumes the exact saved native session UUID. The resumed AI
@@ -184,7 +183,7 @@ Only a successful native turn with that report read can acknowledge delivery. Th
 submission; “received” does not mean the requested change is complete.
 
 ```bash
-npx -y --package parallelsandbox-mcp parallelsandbox-agent start \
+npx -y --package parallelpreview-mcp parallelpreview-agent start \
   --provider claude-code --cli /absolute/path/to/claude --cwd /absolute/path/to/project \
   --prompt "Work on this project and use sandbox_review when it is ready to try."
 ```
@@ -201,8 +200,8 @@ registered native runner.
 
 ### Feedback back to the original conversation (Codex, Claude Code, Cursor, Gemini CLI)
 
-After `sandbox_review` succeeds, App feedback for that review returns to the same conversation that asked for it. The same holds for each version drawn with `sandbox_draft`, `sandbox_architecture` or `sandbox_schema`: what the person circles and says about it in the App comes back to the conversation that drew it. A design belongs to the account
-and that conversation, not to a box: the design tools need no box `id`, and its feedback is routed the same way without one.
+After `sandbox_review` succeeds, App feedback for that review returns to the same conversation that asked for it. The same holds for each version drawn with `sandbox_draft`: what the person circles and says about it in the App comes back to the conversation that drew it. A design belongs to the account
+and that conversation, not to a box: `sandbox_draft` needs no box `id`, and its feedback is routed the same way without one.
 The adapter writes a ticket (review, its box for a `sandbox_review` card, and the adapter's own agent id, no credentials) and starts one small local
 relay per account. The relay registers a feedback consumer for that conversation, claims submitted reports (one long
 poll for all of the machine's conversations, `/v1/feedback-consumers/claim`; an older server gets one per conversation) and hands
@@ -218,7 +217,7 @@ receipt read. Each host only differs in how the follow-up enters the conversatio
 
 Nobody needs to set this up by hand. While a client's hooks are missing on the machine, the adapter's server
 instructions tell the AI to ask the person, in the conversation, for consent to run the one command for its client
-(`npx -y parallelsandbox-mcp install <client>`; it changes their user settings), and the `sandbox_review` result says when
+(`npx -y parallelpreview-mcp install <client>`; it changes their user settings), and the `sandbox_review` result says when
 a review is not yet routed back. Once the person agrees, the AI runs it before its first review (or runs it and requests
 that review again with `reviewId` and `waitSec: 0`). Claude Code and Cursor apply hooks added this way to
 the running conversation; Gemini CLI loads hooks when it starts, so there the first review is handed over by the next
@@ -267,9 +266,9 @@ use `sandbox_report` with the report ID from the app to recover that report.
   `npx` is still downloading the package, so the adapter has not started yet. Look at the newest file in
   `~/.npm/_logs/`. `ENETUNREACH` (or `ETIMEDOUT`) for `registry.npmjs.org` usually means the machine resolves an IPv6
   address it cannot reach: add `"NODE_OPTIONS": "--dns-result-order=ipv4first"` to the server's `env` in the client's
-  MCP settings, or install once with `npm i -g parallelsandbox-mcp` and run `parallelsandbox-mcp` instead of `npx`.
-- **`the result never came back (connection from this computer to ParallelSandbox (...) failed: fetch failed (ENOTFOUND ...))`.**
-  The link between this computer and ParallelSandbox broke (DNS, proxy, VPN, Wi-Fi), not the box's own network. The
+  MCP settings, or install once with `npm i -g parallelpreview-mcp` and run `parallelpreview-mcp` instead of `npx`.
+- **`the result never came back (connection from this computer to Parallel Preview (...) failed: fetch failed (ENOTFOUND ...))`.**
+  The link between this computer and Parallel Preview broke (DNS, proxy, VPN, Wi-Fi), not the box's own network. The
   code in parentheses is the cause Node reported. The box's connections to your environment are in `sandbox_status`
   `environment.connections[]`.
 

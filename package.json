@@ -1,13 +1,13 @@
 {
-  "name": "parallelsandbox-mcp",
-  "version": "0.8.3",
-  "mcpName": "com.parallelsandbox/parallelsandbox",
-  "description": "ParallelSandbox lines up the test builds your AI is developing in a row: you open one and use it, talk and circle what's wrong, and the AI makes the next version. That's how you iterate fast on your user experience.",
+  "name": "parallelpreview-mcp",
+  "version": "0.9.0",
+  "mcpName": "com.parallelpreview/parallelpreview",
+  "description": "Parallel Preview puts the versions your AI hands over in one row on the web, nothing to install: open one, use it like a real user, talk and circle what's wrong, and the AI makes the next one. That's how you iterate fast on your user experience. Versions from tasks your AI runs at once all land there, and you can pass one waiting for you to someone else to try.",
   "type": "module",
   "bin": {
-    "parallelsandbox-mcp": "index.mjs",
-    "parallelsandbox-codex-hook": "codex-host-hook.mjs",
-    "parallelsandbox-agent": "feedback-agent.mjs"
+    "parallelpreview-mcp": "index.mjs",
+    "parallelpreview-codex-hook": "codex-host-hook.mjs",
+    "parallelpreview-agent": "feedback-agent.mjs"
   },
   "files": [
     "index.mjs",
@@ -38,7 +38,7 @@
     "node": ">=20"
   },
   "license": "MIT",
-  "homepage": "https://parallelsandbox.com/en/docs/quickstart",
+  "homepage": "https://parallelpreview.com/en/docs/quickstart",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/parallel-sandbox/parallelsandbox-mcp.git"

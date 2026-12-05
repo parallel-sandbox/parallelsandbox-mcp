@@ -354,22 +354,22 @@ test("plugin and extension start the pinned adapter release without the experime
   assert.deepEqual(CLAUDE_CHANNEL_CAPABILITIES, { experimental: { "claude/channel": {} } });
   const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
   const { version } = read("./package.json");
-  const pinned = { command: "npx", args: ["-y", `parallelsandbox-mcp@${version}`] };
-  assert.deepEqual(read("./.mcp.json").mcpServers.parallelsandbox, pinned);
+  const pinned = { command: "npx", args: ["-y", `parallelpreview-mcp@${version}`] };
+  assert.deepEqual(read("./.mcp.json").mcpServers.parallelpreview, pinned);
   const manifest = read("./.claude-plugin/plugin.json");
-  assert.equal(manifest.name, "parallelsandbox");
+  assert.equal(manifest.name, "parallelpreview");
   assert.equal(manifest.version, version);
   assert.equal(manifest.hooks, undefined);
   assert.equal(manifest.channels?.some((channel) => channel.permission), undefined);
   const gemini = read("./gemini-extension.json");
-  assert.equal(gemini.name, "parallelsandbox");
+  assert.equal(gemini.name, "parallelpreview");
   assert.equal(gemini.version, version);
-  assert.deepEqual(gemini.mcpServers.parallelsandbox, pinned);
+  assert.deepEqual(gemini.mcpServers.parallelpreview, pinned);
   for (const text of [manifest.description, gemini.description, ...read("./.claude-plugin/marketplace.json").plugins.map((p) => p.description)]) {
     assert.doesNotMatch(text, /experimental|unsupported/i);
   }
-  const skill = readFileSync(new URL("./skills/parallelsandbox/SKILL.md", import.meta.url), "utf8");
-  assert.match(skill, /^---\nname: parallelsandbox\n/);
+  const skill = readFileSync(new URL("./skills/parallelpreview/SKILL.md", import.meta.url), "utf8");
+  assert.match(skill, /^---\nname: parallelpreview\n/);
 });
 
 test("stdio integration exposes the native ready tool before OAuth without leaking its nonce", async (t) => {

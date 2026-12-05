@@ -9,8 +9,9 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { isDesignVersion, reportArgs, reviewBox } from "./feedback-relay.mjs";
 
-export const CODEX_REVIEW_TOOLS = Object.freeze(["sandbox_review", "sandbox_draft", "sandbox_architecture", "sandbox_schema"]
-  .flatMap((tool) => [`mcp__parallelsandbox__${tool}`, `mcp__parallelsandbox-mcp__${tool}`]));
+// The MCP server name is whatever the person configured: parallelpreview now, parallelsandbox in earlier setups.
+export const CODEX_REVIEW_TOOLS = Object.freeze(["sandbox_review", "sandbox_draft"]
+  .flatMap((tool) => ["parallelpreview", "parallelpreview-mcp", "parallelsandbox", "parallelsandbox-mcp"].map((server) => `mcp__${server}__${tool}`)));
 export const CODEX_FEEDBACK_CAPABILITY = "codex/turn-start-tool-output";
 export const defaultCodexStateDir = () => join(homedir(), ".cache", "parallelsandbox", "codex-feedback");
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -147,7 +148,7 @@ export async function connectCodexHost({ cliPath, socketPath, signal, timeoutMs 
   const abort = () => close("Codex feedback bridge was cancelled");
   signal?.addEventListener("abort", abort, { once: true });
   try {
-    const info = await request("initialize", { clientInfo: { name: "parallelsandbox_feedback", title: "ParallelSandbox feedback bridge", version: "0.1.0" } });
+    const info = await request("initialize", { clientInfo: { name: "parallelsandbox_feedback", title: "Parallel Preview feedback bridge", version: "0.1.0" } });
     send({ method: "initialized", params: {} });
     return {
       info,
