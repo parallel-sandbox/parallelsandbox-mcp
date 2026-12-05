@@ -1,7 +1,7 @@
 ---
 name: parallelpreview
 description: >
-  Use Parallel Preview when you are developing a product and need to hand the person a version to use on the web while
+  Use ParallelPreview when you are developing a product and need to hand the person a version to use on the web while
   they talk and circle what's wrong, with their feedback as your next instruction, to show them a screen draft to circle
   before you build, or to build and check one piece of the work (a feature, a fix, or part of a bigger job) in its own
   environment; it is not for computing unrelated to developing a product, such as scraping websites, converting files,
@@ -11,9 +11,9 @@ description: >
   leaves nothing for the person to use.
 ---
 
-# Parallel Preview: versions the person uses, talks about and circles
+# ParallelPreview: versions the person uses, talks about and circles
 
-Parallel Preview puts the versions you hand over in one row on the web, in the person's app. They open one and use it like a real user, with nothing to install; where something is off they talk and circle it on the screen, and that feedback comes back to this conversation as your next instruction, so you make the next version. That is how they iterate fast on their user experience, and why every version you hand over should be worth their time: tried by you first, and opening right on the screen they test.
+ParallelPreview puts the versions you hand over in one row on the web, in the person's app. They open one and use it like a real user, with nothing to install; where something is off they talk and circle it on the screen, and that feedback comes back to this conversation as your next instruction, so you make the next version. That is how they iterate fast on their user experience, and why every version you hand over should be worth their time: tried by you first, and opening right on the screen they test.
 
 Pieces of work run in parallel: several conversations, even dozens, each on its own piece of work (a feature, a fix, or part of a bigger job), each built and checked in its own environment, a box, without sharing or queuing. A piece of work with a screen ends as a version handed to the person; one without a screen is checked and wrapped up. A version waiting for the person can also go to someone else: whoever has its link opens it without an account, uses it, and can talk and circle too.
 
@@ -25,7 +25,7 @@ This file is how a piece of work goes and how to work with the person. The box i
 - Showing the person a screen draft to circle before you build a new or changed screen (`sandbox_draft`); it needs no box.
 - Building and checking a piece of work with no screen (a backend change, a migration, a test suite) and wrapping it up once its checks pass (`sandbox_stop`).
 
-It is not for computing unrelated to developing a product: scraping websites, converting or processing files, load-testing someone else's site, signing up for accounts, or using a box as a general-purpose computer. When the person asks for that, tell them this is not what Parallel Preview is for instead of starting a box.
+It is not for computing unrelated to developing a product: scraping websites, converting or processing files, load-testing someone else's site, signing up for accounts, or using a box as a general-purpose computer. When the person asks for that, tell them this is not what ParallelPreview is for instead of starting a box.
 
 ## Connect
 
@@ -33,7 +33,7 @@ When the `sandbox_*` tools are not there yet, set them up for the person before 
 
 - The local stdio adapter `parallelpreview-mcp` (Node 20+ with `npx`) is the usual way: it signs in with OAuth and also moves files between this computer and the box (`sandbox_sync`, `sandbox_pull`). Claude Code: `claude mcp add parallelpreview -- npx -y parallelpreview-mcp`. Codex: `codex mcp add parallelpreview -- npx -y parallelpreview-mcp`, then set `startup_timeout_sec = 60` and `tool_timeout_sec = 3900` under `[mcp_servers.parallelpreview]` in `~/.codex/config.toml`, keeping a longer timeout already there. Cursor and other stdio clients run `npx` with args `["-y", "parallelpreview-mcp"]`.
 - Start or reconnect the client. The adapter opens the browser to sign in; while that is pending, call `parallelsandbox_connect` and show the person its sign-in link. Once they sign in, the adapter completes the connection: do not ask them for an API key or an extra approval. Call `parallelsandbox_connect` again, then `sandbox_list` (read-only) to check the account; do not start a box just to test the connection. Sign-in is shared by the local conversations and refreshes by itself.
-- Remote HTTP with OAuth, when no files need to move from this computer: Claude Code `claude mcp add --transport http parallelpreview https://mcp.parallelpreview.com/mcp`, then `/mcp` → Authenticate; Codex `codex mcp add parallelpreview --url https://mcp.parallelpreview.com/mcp` and `codex mcp login parallelpreview`; ChatGPT: the Parallel Preview plugin's Connect action. See Over a remote connection.
+- Remote HTTP with OAuth, when no files need to move from this computer: Claude Code `claude mcp add --transport http parallelpreview https://mcp.parallelpreview.com/mcp`, then `/mcp` → Authenticate; Codex `codex mcp add parallelpreview --url https://mcp.parallelpreview.com/mcp` and `codex mcp login parallelpreview`; ChatGPT: the ParallelPreview plugin's Connect action. See Over a remote connection.
 - Save this file and reference.md in the client's skill directory (Claude Code: `~/.claude/skills/parallelpreview/`), or in its project instructions when it has no skills.
 - Feedback the person sends from the app comes back to the conversation that handed the version over. Claude Code with the adapter needs nothing more; Cursor and Gemini CLI need the adapter's hooks in the person's user settings, once per machine (`npx -y parallelpreview-mcp install cursor`, `npx -y parallelpreview-mcp install gemini`), and Codex uses them after the person trusts them once ("Hooks need review": "Trust all and continue"). Installing changes their settings, so ask them first; the adapter puts the exact command in its instructions when it is missing.
 - If your client lists the `sandbox_*` tools as deferred, load their schemas first (in Claude Code, ToolSearch): calling a deferred tool directly fails with InputValidationError.
@@ -69,7 +69,7 @@ The server's tool descriptions say what each tool does; these are the rules for 
 - `sandbox_say` is a status line: when you need the person to decide something, ask them in this conversation, the way your client asks.
 - When building or checking the version needs a step only the person can do on the box's screen (signing in to the product's own test account, a code sent to their phone), `sandbox_takeover` asks them and waits until they hand it back (reference.md, When a person is needed). It is for steps of the product you are building and checking, not for errands elsewhere.
 - Notes the person leaves for you in the app arrive in your next tool result on that box as `fromHuman`; read them before you continue.
-- Secrets reach a box only by name (`sandbox_start.secrets`, or `sandbox_secrets` with `id` and `names`) and are used as `$NAME`: never paste a secret value into a command, and never put your Parallel Preview API key or token in a box.
+- Secrets reach a box only by name (`sandbox_start.secrets`, or `sandbox_secrets` with `id` and `names`) and are used as `$NAME`: never paste a secret value into a command, and never put your ParallelPreview API key or token in a box.
 
 ## Screen drafts
 
@@ -138,7 +138,7 @@ A remote connection reaches the box but not the person's computer: `sandbox_sync
 | `sandbox_environments` | the person's environments (their own dev or staging): private `host:port` a box can reach, whether a connector is online, each service's settings files |
 | `sandbox_publish_version` / `sandbox_versions` | register an image you pushed to the account's registry as a named build of a service (not a version handed to the person); list them; another box runs one with `services[].version` |
 | `sandbox_device` | lease an Android emulator or an iPhone simulator for the box (`action: "attach"`, `platform: "android"` or `"ios"`, optional `model` and `osVersion`; a version the hosts lack is an error; `buildOnly: true` with `"ios"` lends only a Mac user to build on), `list` them (with each platform's device `hosts`: online, free slots, OS versions, the phones' outgoing IP), `reconnect` an Android one that `list` shows `offline`, `restart` one in place (apps and data kept), `release` one by `deviceId` |
-| `sandbox_feedback` | report to the Parallel Preview team what you ran, how, what went wrong and what should change |
+| `sandbox_feedback` | report to the ParallelPreview team what you ran, how, what went wrong and what should change |
 | `sandbox_list` | every box of the account, teammates' included, most recently used first (up to 100): `id`, `name`, `goal`, `status`, `agent` (whether the conversation that last used it is still at it), `sceneUrl`, `webUrl`, `services`, `linkedFrom`, `recentNotes` (the notes of its last 3 steps: what it is doing, and with which test account when the notes say so), `lastUsedAt`, `stopsAt`, `restorableUntil`; live and archived boxes, and stopped ones with `all: true`; read-only, never wakes a box |
 | `sandbox_media` | the screenshots and recordings that steps left in every box of the account, stopped ones included, oldest first: `since` and `until` (RFC3339) pick the period, `query` keeps steps whose box `name` or `goal`, or own `note` or `summary`, contains the text; 20 a page (`limit` up to 50; pass `nextCursor` back as `cursor`). Each step: `at`, `boxId`, `boxName`, `goal`, `kind`, `summary`, `note`, `media[]` (`kind`, `url`, `bytes`, and `durationSec` for a video). Screenshots are kept 30 days, recordings 7; steps hidden by `sandbox_review` `clearActivity` are still listed; steps deleted with `DELETE /v1/boxes/{id}/events` are gone with their pictures. Not limited to `sandbox_list`'s 100 boxes; read-only, never wakes a box |
 | `sandbox_stop` | wrap up a piece of work with nothing for the person to use: archive the box (its persistent folders are saved first): returns `status` `stopping` (archived a few minutes later), `keptUntil` (30 days), `unsavedWork` (what under `/work` is not pushed to a git remote or kept in a persistent folder) and `note`; a box that cannot be archived (on a dedicated machine) is deleted at once (`status` `terminated`), and stopping an archived box deletes it for good; call it as soon as you are done and there is nothing for the person to try; lists the boxes that link to it, whose links then fail until re-pointed |

@@ -13,7 +13,7 @@ used by the native integration tests.
 
 Each runner uses a new private native configuration directory. Logging in to a different global CLI directory does
 not establish authentication in this session. Existing subscription OAuth credentials are not silently copied there;
-that authentication route requires an explicit session-local setup and separate verification. Parallel Preview's own
+that authentication route requires an explicit session-local setup and separate verification. ParallelPreview's own
 OAuth sign-in or `PARALLELSANDBOX_API_KEY` authenticates its tools, separately from the AI provider.
 
 ```bash
@@ -46,7 +46,7 @@ Gemini headless execution also requires a trusted workspace. Set `GEMINI_CLI_TRU
 explicit choice and restores the CLI's actual environment variable on recovery; it does not silently trust an untrusted
 project. Native CLI trust configuration in this session's private directory is another explicit setup option.
 
-Claude and Codex authorize the Parallel Preview report, review and status tools for the registered handoff by default.
+Claude and Codex authorize the ParallelPreview report, review and status tools for the registered handoff by default.
 Codex writes per-tool approval grants because headless execution cannot answer an MCP approval prompt. Override
 `PSBX_CODEX_ALLOWED_MCP_TOOLS` with exact comma-separated tool names, or an empty value to grant none; the saved
 grant is reused on recovery. Other MCP tools keep their native permission rules. If the task requires editing in Claude,

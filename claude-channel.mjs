@@ -38,7 +38,7 @@ export function createClaudeChannel({ server, authorizedFetch, apiUrl, headers, 
   if (typeof server?.notification !== "function" || typeof authorizedFetch !== "function") throw new TypeError("Claude channel needs its MCP server and authorizedFetch.");
   if (typeof consumerId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(consumerId)) throw new TypeError("Invalid feedback consumer id.");
   const base = new URL(apiUrl);
-  if (!["https:", "http:"].includes(base.protocol)) throw new TypeError("Invalid Parallel Preview API URL.");
+  if (!["https:", "http:"].includes(base.protocol)) throw new TypeError("Invalid ParallelPreview API URL.");
   const endpoint = base.href.replace(/\/+$/, "");
   const consumerPath = `/v1/feedback-consumers/${encodeURIComponent(consumerId)}`;
   const nonce = randomBytes(24).toString("base64url");
@@ -94,7 +94,7 @@ export function createClaudeChannel({ server, authorizedFetch, apiUrl, headers, 
     try {
       const response = await authorizedFetch(`${endpoint}${path}`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: controller.signal });
       if (!response.ok) {
-        const error = new Error(`Parallel Preview feedback request failed (HTTP ${response.status}).`);
+        const error = new Error(`ParallelPreview feedback request failed (HTTP ${response.status}).`);
         error.status = response.status;
         throw error;
       }
@@ -193,7 +193,7 @@ export function createClaudeChannel({ server, authorizedFetch, apiUrl, headers, 
     if (closed || handshakeSent) return false;
     handshakeSent = true;
     try {
-      await server.notification({ method: "notifications/claude/channel", params: { content: "Parallel Preview native channel activation check. Call parallelsandbox_channel_ready with the nonce in this event to confirm that this original session receives native channel events.", meta: { kind: "activation", nonce } } });
+      await server.notification({ method: "notifications/claude/channel", params: { content: "ParallelPreview native channel activation check. Call parallelsandbox_channel_ready with the nonce in this event to confirm that this original session receives native channel events.", meta: { kind: "activation", nonce } } });
       return true;
     } catch (error) { handshakeSent = false; log(error); return false; }
   }

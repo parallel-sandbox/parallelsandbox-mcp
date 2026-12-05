@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// parallelsandbox-mcp: stdio in, Parallel Preview Streamable HTTP out.
+// parallelsandbox-mcp: stdio in, ParallelPreview Streamable HTTP out.
 // Every tool call is forwarded to https://mcp.parallelsandbox.com/mcp with OAuth (or an optional API key), except sandbox_sync,
 // which compares the local directory with the box, tars only the files that differ and uploads them through
 // POST /v1/boxes/{id}/sync.
@@ -280,7 +280,7 @@ const log = (...args) => console.error("[parallelpreview-mcp]", ...args);
 const oauth = API_KEY ? null : new OAuthSession({ mcpUrl: MCP_URL, log });
 const authorizedFetch = (url, init) => oauth ? oauth.fetch(url, init) : fetch(url, init);
 
-const remote = new Client({ name: "parallelpreview-mcp", version: "0.9.0" });
+const remote = new Client({ name: "parallelpreview-mcp", version: "0.9.1" });
 // 同一個 headers 物件每次請求都會被讀到，所以握手拿到對方是誰之後直接塞進去。
 // 沒有這個，control 只知道「某個 API key 開了箱子」，人在 app 裡看不出是 Claude 還是 Codex 在用。
 const managedSession = sessionBridge();
@@ -333,7 +333,7 @@ class CallWatch {
     if (this.ended && now - this.ended.at > ENDED_GRACE_MS) {
       this.lose(`the response stream ${this.ended.why} without the result (${this.bytes} bytes received)`);
     } else if (!this.ended && this.fetches > 0 && now - this.lastByte > SILENCE_MS) {
-      const why = `no data from Parallel Preview for ${Math.round((now - this.lastByte) / 1000)}s (${this.bytes} bytes received)`;
+      const why = `no data from ParallelPreview for ${Math.round((now - this.lastByte) / 1000)}s (${this.bytes} bytes received)`;
       this.conn.abort(new Error(why));
       this.lose(why);
     }
@@ -1871,9 +1871,9 @@ if (connect && API_KEY) await connectRemote();
 const feedbackHost = process.env.PSBX_FEEDBACK_HOST || "";
 if (managedSession && feedbackHost) throw new Error("A managed session must have one feedback owner; remove PSBX_FEEDBACK_HOST");
 if (feedbackHost && !["claude-code", "codex"].includes(feedbackHost)) throw new Error("PSBX_FEEDBACK_HOST must be claude-code or codex");
-const server = new Server({ name: "parallelpreview", title: "Parallel Preview", version: "0.9.0" }, {
+const server = new Server({ name: "parallelpreview", title: "ParallelPreview", version: "0.9.1" }, {
   capabilities: { tools: { listChanged: true }, ...(feedbackHost === "claude-code" ? CLAUDE_CHANNEL_CAPABILITIES : {}) },
-  instructions: [connected ? remote.getInstructions() : "Parallel Preview is signing in. parallelsandbox_connect returns the sign-in link or reports completion; after sign-in its sandbox_* and logs_* tools become available. Each box takes a goal and ends with sandbox_review or sandbox_stop.", feedbackHost === "claude-code" ? CLAUDE_CHANNEL_INSTRUCTIONS : "", !managedSession && !feedbackHost ? setupInstructions() : ""].filter(Boolean).join("\n\n"),
+  instructions: [connected ? remote.getInstructions() : "ParallelPreview is signing in. parallelsandbox_connect returns the sign-in link or reports completion; after sign-in its sandbox_* and logs_* tools become available. Each box takes a goal and ends with sandbox_review or sandbox_stop.", feedbackHost === "claude-code" ? CLAUDE_CHANNEL_INSTRUCTIONS : "", !managedSession && !feedbackHost ? setupInstructions() : ""].filter(Boolean).join("\n\n"),
 });
 claudeChannel = feedbackHost === "claude-code" ? createClaudeChannel({server, authorizedFetch, apiUrl: API_URL, headers: remoteHeaders, consumerId: AGENT_ID}) : null;
 codexFeedback = feedbackHost === "codex" ? createCodexFeedback({
@@ -1889,7 +1889,7 @@ const feedbackRoute = connect && !managedSession && !feedbackHost ? createFeedba
   apiUrl: API_URL, mcpUrl: MCP_URL, agentId: AGENT_ID, authorizedFetch, headers: remoteHeaders, log,
 }) : null;
 // Directory review (Claude, OpenAI) wants a title and all three hints on every tool: sign-in changes only this adapter's own token store.
-const connectTool = { name: "parallelsandbox_connect", description: "Start Parallel Preview sign-in, or report its status. While sign-in is pending the result has a link for the person to sign in and allow their AI tool; once they finish, the next call completes the connection.", inputSchema: { type: "object", properties: {} }, annotations: { title: "Connect Parallel Preview", readOnlyHint: false, destructiveHint: false, openWorldHint: false } };
+const connectTool = { name: "parallelsandbox_connect", description: "Start ParallelPreview sign-in, or report its status. While sign-in is pending the result has a link for the person to sign in and allow their AI tool; once they finish, the next call completes the connection.", inputSchema: { type: "object", properties: {} }, annotations: { title: "Connect ParallelPreview", readOnlyHint: false, destructiveHint: false, openWorldHint: false } };
 let signingIn = null;
 function beginSignIn() {
   if (signingIn) return;
@@ -1926,7 +1926,7 @@ function checkToolsChanged() {
       if (hash === servedToolsHash) return false;
       servedToolsHash = hash; // 一次改版只通知一次：client 不重抓的話也不要每十分鐘吵一次
       await server.sendToolListChanged();
-      log("the Parallel Preview tool list changed; asked the client to fetch it again");
+      log("the ParallelPreview tool list changed; asked the client to fetch it again");
       return true;
     } catch (err) {
       log("tool list check:", err?.message || err);
@@ -1957,7 +1957,7 @@ server.oninitialized = () => {
 };
 
 server.setRequestHandler(ListToolsRequestSchema, async () => {
-  // Native activation can arrive before Parallel Preview OAuth finishes. Its
+  // Native activation can arrive before ParallelPreview OAuth finishes. Its
   // local ready tool must already be discoverable to answer that exact nonce.
   const localTools = [...(oauth ? [connectTool] : []), ...(claudeChannel?.readyToolDefs || [])];
   if (oauth && !connected) return { tools: localTools };
@@ -2033,9 +2033,9 @@ function sleepUnlessAborted(ms, signal) {
 
 function unavailableResult(name, down, tries) {
   const since = unavailableSince ?? Date.now();
-  const why = down.message || "no Parallel Preview server answered (HTTP 503 from the load balancer). This call did not run and your boxes keep running.";
-  return textResult(`${name}: Parallel Preview has answered HTTP 503 for ${seconds(Date.now() - since)} (since ${new Date(since).toISOString()}; ${tries} tries in this call, reason: ${down.reason || "unavailable"}). ${why} ` +
-    "Nothing reached the box, so it is safe to call this again later. While this lasts every sandbox_* tool fails the same way: tell the person Parallel Preview is unavailable instead of working around it.", true);
+  const why = down.message || "no ParallelPreview server answered (HTTP 503 from the load balancer). This call did not run and your boxes keep running.";
+  return textResult(`${name}: ParallelPreview has answered HTTP 503 for ${seconds(Date.now() - since)} (since ${new Date(since).toISOString()}; ${tries} tries in this call, reason: ${down.reason || "unavailable"}). ${why} ` +
+    "Nothing reached the box, so it is safe to call this again later. While this lasts every sandbox_* tool fails the same way: tell the person ParallelPreview is unavailable instead of working around it.", true);
 }
 
 // LOST_CONNECTION 認「往 control 的連線斷了」的錯。terminated 是 Node（undici）讀回應 body 讀到一半連線被切斷時丟的
@@ -2135,7 +2135,7 @@ async function callWithRetry(name, args, timeout, onAlive, signal) {
         unavailableTries++;
         if (now + delay > retryUntil) return unavailableResult(name, down, unavailableTries);
         log(`${name}: HTTP 503 (${down.reason || "unavailable"}), retrying in ${seconds(delay)}`);
-        onAlive?.({ message: `${name}: Parallel Preview answered 503 (${down.reason || "unavailable"}), retrying in ${seconds(delay)}` });
+        onAlive?.({ message: `${name}: ParallelPreview answered 503 (${down.reason || "unavailable"}), retrying in ${seconds(delay)}` });
         await sleepUnlessAborted(delay, signal);
         continue;
       }
@@ -2146,12 +2146,12 @@ async function callWithRetry(name, args, timeout, onAlive, signal) {
         if (notSentTries < NOT_SENT_RETRIES) {
           notSentTries++;
           const delay = NOT_SENT_DELAY_MS * notSentTries;
-          log(`${name}: could not reach Parallel Preview (${code}), retrying in ${seconds(delay)}`);
-          onAlive?.({ message: `${name}: could not reach Parallel Preview (${code}), retrying in ${seconds(delay)}` });
+          log(`${name}: could not reach ParallelPreview (${code}), retrying in ${seconds(delay)}`);
+          onAlive?.({ message: `${name}: could not reach ParallelPreview (${code}), retrying in ${seconds(delay)}` });
           await sleepUnlessAborted(delay, signal);
           continue;
         }
-        return textResult(`${name}: ${networkFailure(err)}. A temporary network or DNS problem between this computer and Parallel Preview, not a problem with the box. ` +
+        return textResult(`${name}: ${networkFailure(err)}. A temporary network or DNS problem between this computer and ParallelPreview, not a problem with the box. ` +
           `The request was never sent, so nothing ran; ${notSentTries + 1} tries in this call. Call it again in a minute; if it keeps failing, check this machine's network.`, true);
       }
       if (!LOST_CONNECTION.test(msg)) throw err;
@@ -2176,7 +2176,7 @@ async function callWithRetry(name, args, timeout, onAlive, signal) {
     if (name === "sandbox_status") {
       return textResult(`${name}: the result never came back (${out.lost}). This call may already have prepared pending human feedback, so it was not retried. Recover the report with sandbox_report using the box id and the reportId from the app; a repeated status call cannot replay a report already handed off.`, true);
     }
-    const where = out.network ? " This broke between this computer and Parallel Preview, not inside the box: the box's own connections to your environment are in sandbox_status environment.connections[]." : "";
+    const where = out.network ? " This broke between this computer and ParallelPreview, not inside the box: the box's own connections to your environment are in sandbox_status environment.connections[]." : "";
     if (name === "sandbox_exec" && args?.execId) {
       return textResult(`${name}: the result never came back (${out.lost}).${where} The command keeps running on the box until it ends or its timeoutSec runs out. ` +
         `Get its result with sandbox_procs {"id": ${JSON.stringify(args.id ?? "")}, "action": "wait", "bgId": "${args.execId}"}: it returns the exitCode and the end of the output once the command ends. ` +
@@ -2192,7 +2192,7 @@ async function callWithRetry(name, args, timeout, onAlive, signal) {
   }
 }
 
-// networkFailure 說連線斷在哪一段、為什麼：以前只有一句 fetch failed，分不出是這台電腦連不到 Parallel Preview，
+// networkFailure 說連線斷在哪一段、為什麼：以前只有一句 fetch failed，分不出是這台電腦連不到 ParallelPreview，
 // 還是箱子連不到使用者的環境。undici 把真正的原因（ENOTFOUND、ECONNREFUSED、ENETUNREACH…）放在 err.cause。
 function networkFailure(err) {
   const msg = err?.message || String(err);
@@ -2202,7 +2202,7 @@ function networkFailure(err) {
   const why = [code, detail].filter(Boolean).join(": ");
   let host = MCP_URL;
   try { host = new URL(MCP_URL).host; } catch {}
-  return `connection from this computer to Parallel Preview (${host}) failed: ${msg}${why ? ` (${why})` : ""}`;
+  return `connection from this computer to ParallelPreview (${host}) failed: ${msg}${why ? ` (${why})` : ""}`;
 }
 
 server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -2210,10 +2210,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
   const { name, arguments: args } = req.params;
   if (claudeChannel?.handlesTool(name)) return await claudeChannel.handleTool(name, args || {});
   if (oauth && name === "parallelsandbox_connect") {
-    if (connected && oauth.hasTokens()) return textResult("Parallel Preview is connected. Its sandbox_* and logs_* tools are ready.");
+    if (connected && oauth.hasTokens()) return textResult("ParallelPreview is connected. Its sandbox_* and logs_* tools are ready.");
     beginSignIn();
     const url = oauth.status();
-    return textResult(url ? `Sign in and allow Parallel Preview: ${url}\nAfterwards call parallelsandbox_connect again.` : "Parallel Preview is preparing sign-in. Call parallelsandbox_connect again shortly for the link.");
+    return textResult(url ? `Sign in and allow ParallelPreview: ${url}\nAfterwards call parallelsandbox_connect again.` : "ParallelPreview is preparing sign-in. Call parallelsandbox_connect again shortly for the link.");
   }
   if (oauth && !connected) { beginSignIn(); return textResult(new LoginRequired().message, true); }
   startPresence();

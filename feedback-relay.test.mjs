@@ -344,7 +344,7 @@ function trustCodexHooks(codexHome) {
 
 const codexReviewResult = (reviewId) => ({ content: [{ type: "text", text: JSON.stringify({ ok: true, reviewId, url: "https://app.test/review" }) }] });
 
-// Codex Desktop never starts a turn from codex queue (11/21: queued follow-ups sat unread for days), so with ParallelSandbox's
+// Codex Desktop never starts a turn from codex queue (11/21: queued follow-ups sat unread for days), so with ParallelPreview's
 // Codex hooks the thread's own PostToolUse attaches the review and its Stop hook takes the feedback into the same turn.
 test("Codex with its hooks: the thread attaches its review; feedback after its turn ended goes to codex queue and no later Stop holds for it", async () => {
   const dir = tmp();
@@ -749,7 +749,7 @@ test("design feedback without a box: binds without boxId, wakes with the design 
   assert.deepEqual(be.calls[0].body, { consumerId: be.bound.get("dsn_abc123"), reviewId: "dsn_abc123", host: "claude-code", capability: "claude-code/async-rewake" });
   const [entry] = mailFor({ dir, host: "claude-code", session: "S1" });
   assert.equal("boxId" in entry.mail, false);
-  assert.equal(entry.mail.text.split("\n")[0], `[Parallel Preview] The person sent feedback in the Parallel Preview app on design version dsn_abc123. Call the Parallel Preview sandbox_report tool with exactly {"reportId":"${RID}"} to read it, change what they asked, then call the same design tool again with the same topic for the next version.`);
+  assert.equal(entry.mail.text.split("\n")[0], `[ParallelPreview] The person sent feedback in the ParallelPreview app on design version dsn_abc123. Call the ParallelPreview sandbox_report tool with exactly {"reportId":"${RID}"} to read it, change what they asked, then call the same design tool again with the same topic for the next version.`);
   let err = "";
   assert.equal(await runHook({ host: "claude-code", dir, env: { CLAUDE_CODE_SESSION_ID: "S1" }, foreground: async () => false,
     raw: { ...claude, hook_event_name: "SessionStart", source: "resume" }, err: (s) => { err += s; } }), 2);

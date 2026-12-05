@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { discoverOAuthServerInfo, exchangeAuthorization, refreshAuthorization, registerClient, startAuthorization } from "@modelcontextprotocol/sdk/client/auth.js";
 
 export class LoginRequired extends Error {
-  constructor() { super("Sign in to Parallel Preview to connect. Call parallelsandbox_connect for the sign-in link."); }
+  constructor() { super("Sign in to ParallelPreview to connect. Call parallelsandbox_connect for the sign-in link."); }
 }
 
 function alive(pid) {
@@ -37,7 +37,7 @@ export function connectionPage(language, connected) {
   // 主語碼（vi-VN → vi）有一份就用它，中文都給繁體中文，認不得用英文
   const locale = primary === "zh" ? "zh-Hant" : Object.hasOwn(messages, primary) ? primary : "en";
   const [title, message] = messages[locale];
-  return `<!doctype html><html lang="${locale}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} — Parallel Preview</title><style>body{margin:0;background:#f7f7f3;color:#151713;font:16px/1.65 system-ui,sans-serif}main{max-width:36rem;margin:20vh auto;padding:24px}h1{font-size:32px;line-height:1.2}p{color:#4a4e45}</style><main><p>Parallel Preview</p><h1>${title}</h1><p>${message}</p></main></html>`;
+  return `<!doctype html><html lang="${locale}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} — ParallelPreview</title><style>body{margin:0;background:#f7f7f3;color:#151713;font:16px/1.65 system-ui,sans-serif}main{max-width:36rem;margin:20vh auto;padding:24px}h1{font-size:32px;line-height:1.2}p{color:#4a4e45}</style><main><p>ParallelPreview</p><h1>${title}</h1><p>${message}</p></main></html>`;
 }
 
 // A directory lock is shared by every adapter for this endpoint. Never steal a live
@@ -70,7 +70,7 @@ async function locked(path, work, timeoutMs = 30_000) {
           try { rmdirSync(path); } catch (e) { if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(e.code)) throw e; }
         }
       } catch (e) { if (e.code !== "ENOENT") throw e; }
-      if (Date.now() >= deadline) throw new Error("Another Parallel Preview adapter is signing in or refreshing. Try again shortly.");
+      if (Date.now() >= deadline) throw new Error("Another ParallelPreview adapter is signing in or refreshing. Try again shortly.");
       await delay(100);
     }
   }
@@ -97,7 +97,7 @@ export class OAuthSession {
   read() {
     try {
       const state = JSON.parse(readFileSync(this.file, "utf8"));
-      if (state.mcpUrl !== this.mcpUrl) throw new Error("The saved Parallel Preview sign-in belongs to another endpoint.");
+      if (state.mcpUrl !== this.mcpUrl) throw new Error("The saved ParallelPreview sign-in belongs to another endpoint.");
       return state;
     } catch (err) {
       if (err.code === "ENOENT") return { mcpUrl: this.mcpUrl };
@@ -198,10 +198,10 @@ export class OAuthSession {
       state.server = await discoverOAuthServerInfo(this.mcpUrl, { fetchFn: this.oauthFetch.bind(this) });
       const metadata = state.server.authorizationServerMetadata;
       if (!metadata?.authorization_endpoint || !metadata?.token_endpoint || !metadata?.registration_endpoint) {
-        throw new Error("Parallel Preview OAuth discovery did not return the required endpoints.");
+        throw new Error("ParallelPreview OAuth discovery did not return the required endpoints.");
       }
       if (state.server.resourceMetadata?.resource && new URL(state.server.resourceMetadata.resource).href !== this.mcpUrl) {
-        throw new Error("Parallel Preview OAuth metadata names a different MCP endpoint.");
+        throw new Error("ParallelPreview OAuth metadata names a different MCP endpoint.");
       }
       const expectedState = randomBytes(24).toString("base64url");
       let complete;
@@ -217,7 +217,7 @@ export class OAuthSession {
         if (url.searchParams.get("state") !== expectedState) return res.writeHead(400).end("Invalid sign-in state.");
         if (url.searchParams.has("error")) {
           res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(connectionPage(req.headers["accept-language"] || "", false));
-          fail(new Error("Parallel Preview sign-in was declined."));
+          fail(new Error("ParallelPreview sign-in was declined."));
         } else if (url.searchParams.get("code")) {
           callbackResponse = res;
           callbackLanguage = req.headers["accept-language"] || "";
@@ -237,7 +237,7 @@ export class OAuthSession {
         if (!state.client || state.port !== port) {
           state.client = await registerClient(state.server.authorizationServerUrl, {
             metadata, fetchFn: this.oauthFetch.bind(this),
-            clientMetadata: { client_name: "Parallel Preview local adapter", redirect_uris: [redirectUrl], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] },
+            clientMetadata: { client_name: "ParallelPreview local adapter", redirect_uris: [redirectUrl], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] },
           });
         }
         state.port = port;
@@ -246,8 +246,8 @@ export class OAuthSession {
         });
         state.login = { pid: process.pid, url: authorizationUrl.href };
         this.write(state);
-        this.log("Sign in to Parallel Preview:", authorizationUrl.href);
-        timer = setTimeout(() => fail(new Error("Parallel Preview sign-in timed out. Call parallelsandbox_connect to try again.")), 5 * 60_000);
+        this.log("Sign in to ParallelPreview:", authorizationUrl.href);
+        timer = setTimeout(() => fail(new Error("ParallelPreview sign-in timed out. Call parallelsandbox_connect to try again.")), 5 * 60_000);
         // Opening a browser may wait for its final page, which now waits for token exchange.
         Promise.resolve().then(() => this.open(authorizationUrl.href)).catch(fail);
         const authorizationCode = await callback;

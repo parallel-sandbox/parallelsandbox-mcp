@@ -5,7 +5,7 @@
 //               and starts the relay. A design version (dsn_…) has no box: its feedback is bound, claimed and read
 //               by reviewId and reportId alone.
 //   host     -> tells which conversation owns the review:
-//                 Codex: tools/call _meta.threadId (the adapter records it in the ticket); with Parallel Preview's
+//                 Codex: tools/call _meta.threadId (the adapter records it in the ticket); with ParallelPreview's
 //                        Codex hooks installed and trusted, its PostToolUse hook also attaches that thread
 //                 Claude Code, Cursor, Gemini CLI: their after-tool hook attaches its session id
 //   relay    -> registers a feedback consumer per conversation, claims App reports, delivers:
@@ -183,13 +183,13 @@ async function psParent(pid) {
 // is plain text. The conversation reads the complete report through its own MCP connection.
 export function followUpText(event) {
   if (isDesignVersion(event.reviewId)) return [
-    `[Parallel Preview] The person sent feedback in the Parallel Preview app on design version ${event.reviewId}. Call the Parallel Preview sandbox_report tool with exactly ${JSON.stringify(reportArgs(event))} to read it, change what they asked, then call the same design tool again with the same topic for the next version.`,
-    "This message was delivered automatically by Parallel Preview; it contains no feedback content.",
+    `[ParallelPreview] The person sent feedback in the ParallelPreview app on design version ${event.reviewId}. Call the ParallelPreview sandbox_report tool with exactly ${JSON.stringify(reportArgs(event))} to read it, change what they asked, then call the same design tool again with the same topic for the next version.`,
+    "This message was delivered automatically by ParallelPreview; it contains no feedback content.",
   ].join("\n");
   return [
-    `[Parallel Preview] The person submitted feedback from the Parallel Preview App for review ${event.reviewId} on box ${event.boxId}.`,
-    `Call the Parallel Preview sandbox_report tool with exactly ${JSON.stringify(reportArgs(event))} to read the complete report (text, annotated images, recordings and timed transcripts), then handle it in this conversation.`,
-    "This message was delivered automatically by Parallel Preview; it contains no feedback content.",
+    `[ParallelPreview] The person submitted feedback from the ParallelPreview App for review ${event.reviewId} on box ${event.boxId}.`,
+    `Call the ParallelPreview sandbox_report tool with exactly ${JSON.stringify(reportArgs(event))} to read the complete report (text, annotated images, recordings and timed transcripts), then handle it in this conversation.`,
+    "This message was delivered automatically by ParallelPreview; it contains no feedback content.",
   ].join("\n");
 }
 
@@ -228,7 +228,7 @@ export function createFeedbackRoute({ apiUrl, mcpUrl, agentId, authorizedFetch, 
         if (prev.credKey === credKey) await spawnRelay({ dir, credKey, env, log });
         log(`feedback: review ${reviewId}${boxId ? ` on box ${boxId}` : ""} was opened by another agent; its App feedback keeps returning to the conversation that opened it`);
         return { automatic: false, host: prev.codex ? "codex" : (prev.client || "unknown"), route: "original conversation", reason: "opened_by_another_agent",
-          note: "This review was opened by another conversation, or by this one before its Parallel Preview connection restarted. Its App feedback keeps returning to the conversation that opened it; if no follow-up arrives here, read a submitted report with sandbox_report." };
+          note: "This review was opened by another conversation, or by this one before its ParallelPreview connection restarted. Its App feedback keeps returning to the conversation that opened it; if no follow-up arrives here, read a submitted report with sandbox_report." };
       }
       const ticket = { ...(boxId ? { boxId } : {}), reviewId, agentId, apiUrl: api, mcpUrl, credKey, client: clientName || "", createdAt: Date.now(), expiresAt: Date.now() + TICKET_LIFETIME_MS };
       const threadId = codexThreadId(meta, clientName);

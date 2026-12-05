@@ -1,6 +1,6 @@
 # Codex feedback bridge: development integration
 
-> The default Codex route is Parallel Preview's Codex hooks (`npx -y parallelpreview-mcp install codex`, then trust them once in
+> The default Codex route is ParallelPreview's Codex hooks (`npx -y parallelpreview-mcp install codex`, then trust them once in
 > Codex): `PostToolUse` attaches the review and `Stop` hands the feedback to the same turn (see README, "Feedback back to the
 > original conversation"). Without them, or after that turn ended, the relay uses `codex queue`, and in Codex Desktop on macOS opens the thread's
 > wake link (`codex://threads/wake/<thread id>`) so Desktop runs the follow-up as the conversation's next turn.
@@ -8,7 +8,7 @@
 
 This development integration ships in the package since 0.4.3; 0.4.2 and earlier do not include these bridge files. It targets an **already-running, explicitly paired official Codex App Server** that has the original thread loaded. The current Codex Desktop installation uses private stdio and has no documented control endpoint for this bridge, so it is currently unsupported.
 
-The bridge's unit and protocol tests run in a real Parallel Preview box. Real Codex idle/active turn delivery, the installed runtime's hook `_meta` passthrough, and approval routing back to its existing UI are **pending integration verification**. The protocol fixtures are not evidence of real model execution.
+The bridge's unit and protocol tests run in a real ParallelPreview box. Real Codex idle/active turn delivery, the installed runtime's hook `_meta` passthrough, and approval routing back to its existing UI are **pending integration verification**. The protocol fixtures are not evidence of real model execution.
 
 ## Pair the adapter with its existing host
 
@@ -43,7 +43,7 @@ The following shape uses the documented Codex `PostToolUse` command hook fields.
             "type": "command",
             "command": "/absolute/path/to/node /absolute/package/codex-host-hook.mjs --state-dir /absolute/private/parallelsandbox-feedback",
             "timeout": 10,
-            "statusMessage": "Binding Parallel Preview review feedback"
+            "statusMessage": "Binding ParallelPreview review feedback"
           }
         ]
       }

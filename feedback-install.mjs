@@ -1,4 +1,4 @@
-// One-time onboarding: add Parallel Preview's feedback hooks to a host's user settings.
+// One-time onboarding: add ParallelPreview's feedback hooks to a host's user settings.
 // `parallelpreview-mcp install <claude-code|cursor|gemini|codex>`; idempotent, keeps other settings.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -90,7 +90,7 @@ export function hostConfig(host, { command = DEFAULT_COMMAND, home = homedir(), 
     file: settingsFile("codex", { home, env }),
     add: {
       PostToolUse: [{ matcher: "mcp__.*__sandbox_(review|report|draft)", hooks: [{ type: "command", command: hook("codex"), timeout: 30 }] }],
-      Stop: [{ hooks: [{ type: "command", command: hook("codex"), timeout: 1800, statusMessage: "Parallel Preview: checking for App feedback" }] }],
+      Stop: [{ hooks: [{ type: "command", command: hook("codex"), timeout: 1800, statusMessage: "ParallelPreview: checking for App feedback" }] }],
     },
   };
   return null;
@@ -99,7 +99,7 @@ export function hostConfig(host, { command = DEFAULT_COMMAND, home = homedir(), 
 // Hooks an earlier package (parallelsandbox-mcp) installed count as ours too, so installing replaces them.
 const ours = (entry) => { const t = JSON.stringify(entry); return t.includes(MARK) || t.includes("parallelsandbox-mcp hook") || / hook --host (claude-code|cursor|gemini|codex)\b/.test(t); };
 
-// Pure merge: drops earlier Parallel Preview entries, appends the current ones.
+// Pure merge: drops earlier ParallelPreview entries, appends the current ones.
 export function mergeHooks(settings, config) {
   const out = { ...(settings || {}) };
   if (config.cursor) out.version ??= 1;
@@ -128,7 +128,7 @@ export function installMain(argv = process.argv.slice(2)) {
   const opt = (name) => { const i = argv.indexOf(`--${name}`); return i > 0 ? argv[i + 1] : undefined; };
   const result = install(host, { ...(opt("command") ? { command: opt("command") } : {}), ...(opt("home") ? { home: opt("home") } : {}) });
   console.log(JSON.stringify(result, null, 2));
-  if (result.changed) console.log("Installed. Parallel Preview reviews requested from now on return App feedback to the conversation that asked for them.");
+  if (result.changed) console.log("Installed. ParallelPreview reviews requested from now on return App feedback to the conversation that asked for them.");
   if (result.changed && host === "codex") console.log("Codex shows \"Hooks need review\" the next time it starts a conversation: choose \"Trust all and continue\" once.");
   return 0;
 }
@@ -140,11 +140,11 @@ export function installNote(clientName, opts = {}) {
   const command = `${DEFAULT_COMMAND} install ${host}`;
   if (host === "codex" && hooksWritten(host, opts)) return {
     host, installed: true, trusted: false, command,
-    usage: "Parallel Preview setup step for this conversation (not done yet): Parallel Preview's Codex hooks are installed but Codex has not been told to trust them, so App feedback does not return to this conversation. Ask the person to trust them once: Codex shows \"Hooks need review\" when it starts a conversation (or /hooks in Codex CLI); they choose \"Trust all and continue\".",
+    usage: "ParallelPreview setup step for this conversation (not done yet): ParallelPreview's Codex hooks are installed but Codex has not been told to trust them, so App feedback does not return to this conversation. Ask the person to trust them once: Codex shows \"Hooks need review\" when it starts a conversation (or /hooks in Codex CLI); they choose \"Trust all and continue\".",
   };
   return {
     host, installed: false, command,
-    usage: `Parallel Preview setup step for this conversation (not done yet): App feedback returns to this conversation only after Parallel Preview's ${host} hooks are in the person's user settings. Changing their settings needs their consent, so ask them now, in this conversation, whether you may run this once: ${command}\nIt only adds Parallel Preview's hooks to those settings, keeps a backup of the previous file and can be run again safely.`,
+    usage: `ParallelPreview setup step for this conversation (not done yet): App feedback returns to this conversation only after ParallelPreview's ${host} hooks are in the person's user settings. Changing their settings needs their consent, so ask them now, in this conversation, whether you may run this once: ${command}\nIt only adds ParallelPreview's hooks to those settings, keeps a backup of the previous file and can be run again safely.`,
   };
 }
 
@@ -171,8 +171,8 @@ export function setupInstructions(opts = {}) {
   if (!missing.length) return "";
   const names = { "claude-code": "Claude Code", cursor: "Cursor", gemini: "Gemini CLI", codex: "Codex" };
   return [
-    "App feedback setup: feedback the person submits in the Parallel Preview App returns to the conversation that requested the review. The following clients need Parallel Preview's hooks in the person's user settings, once per machine; the command changes their settings, so it runs only with their consent:",
+    "App feedback setup: feedback the person submits in the ParallelPreview App returns to the conversation that requested the review. The following clients need ParallelPreview's hooks in the person's user settings, once per machine; the command changes their settings, so it runs only with their consent:",
     ...missing.map((h) => `- ${names[h]}: ${DEFAULT_COMMAND} install ${h}`),
-    "The command only adds Parallel Preview's hooks to that client's user settings, keeps a backup of the previous file and can be run again safely. Claude Code and Cursor apply them to the running conversation; Gemini CLI applies them from its next start; Codex from its next conversation, after the person trusts them once (\"Hooks need review\": \"Trust all and continue\").",
+    "The command only adds ParallelPreview's hooks to that client's user settings, keeps a backup of the previous file and can be run again safely. Claude Code and Cursor apply them to the running conversation; Gemini CLI applies them from its next start; Codex from its next conversation, after the person trusts them once (\"Hooks need review\": \"Trust all and continue\").",
   ].join("\n");
 }

@@ -2,11 +2,11 @@
 
 [![parallel-sandbox/parallelsandbox-mcp MCP server](https://glama.ai/mcp/servers/parallel-sandbox/parallelsandbox-mcp/badges/score.svg)](https://glama.ai/mcp/servers/parallel-sandbox/parallelsandbox-mcp)
 
-Parallel Preview puts the versions your AI hands over in one row on the web, nothing to install: open one, use it like a real user, talk and circle what's wrong, and the AI makes the next one. That's how you iterate fast on your user experience. Versions from tasks your AI runs at once all land there, and you can pass one waiting for you to someone else to try.
+ParallelPreview puts the versions your AI hands over in one row on the web, nothing to install: open one, use it like a real user, talk and circle what's wrong, and the AI makes the next one. That's how you iterate fast on your user experience. Versions from tasks your AI runs at once all land there, and you can pass one waiting for you to someone else to try.
 
-This package is the local stdio adapter that connects your AI to Parallel Preview, and it can send a folder from your machine, including changes you have not committed yet.
+This package is the local stdio adapter that connects your AI to ParallelPreview, and it can send a folder from your machine, including changes you have not committed yet.
 
-stdio adapter for the Parallel Preview MCP server. It exposes the same tools as `https://mcp.parallelpreview.com/mcp`
+stdio adapter for the ParallelPreview MCP server. It exposes the same tools as `https://mcp.parallelpreview.com/mcp`
 (`sandbox_*`, `logs_*`), signing in with OAuth, and implements `sandbox_sync` and `sandbox_pull`
 locally: an agent can upload its working directory into a box without committing, and write files from the box back to
 its machine. It opens the browser to sign in and allow the connection. No API key is needed.
@@ -25,7 +25,7 @@ claude mcp add parallelpreview -- npx -y parallelpreview-mcp
 
 Any other MCP client: run the command above as a stdio server.
 
-Claude Code plugin (the adapter at this release, plus the Parallel Preview skill):
+Claude Code plugin (the adapter at this release, plus the ParallelPreview skill):
 
 ```bash
 /plugin install parallelpreview --marketplace parallel-sandbox/parallelsandbox-mcp
@@ -136,7 +136,7 @@ the reverse of `sandbox_sync`: `path` `app/dist` with `localPath` `/abs/dist` gi
 files written, and `paths`, the first 50 of them. Pass `"extract": false` to keep the tar.gz
 as one file instead; it holds the directory itself as its top entry. Relative paths resolve the same way as for
 `sandbox_sync`; `dest` is accepted as another name for `localPath`. Only the local copy stays: the hand-off copy on
-Parallel Preview's side is deleted after about a day.
+ParallelPreview's side is deleted after about a day.
 
 Extracting merges into what is already in `localPath`. `"clean": true` makes it exactly the box's directory instead: the
 archive is unpacked next to it first and swapped in only when that succeeds, and the result's `removed` counts the local
@@ -267,8 +267,8 @@ use `sandbox_report` with the report ID from the app to recover that report.
   `~/.npm/_logs/`. `ENETUNREACH` (or `ETIMEDOUT`) for `registry.npmjs.org` usually means the machine resolves an IPv6
   address it cannot reach: add `"NODE_OPTIONS": "--dns-result-order=ipv4first"` to the server's `env` in the client's
   MCP settings, or install once with `npm i -g parallelpreview-mcp` and run `parallelpreview-mcp` instead of `npx`.
-- **`the result never came back (connection from this computer to Parallel Preview (...) failed: fetch failed (ENOTFOUND ...))`.**
-  The link between this computer and Parallel Preview broke (DNS, proxy, VPN, Wi-Fi), not the box's own network. The
+- **`the result never came back (connection from this computer to ParallelPreview (...) failed: fetch failed (ENOTFOUND ...))`.**
+  The link between this computer and ParallelPreview broke (DNS, proxy, VPN, Wi-Fi), not the box's own network. The
   code in parentheses is the cause Node reported. The box's connections to your environment are in `sandbox_status`
   `environment.connections[]`.
 

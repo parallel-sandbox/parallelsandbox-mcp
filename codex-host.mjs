@@ -147,7 +147,7 @@ export async function connectCodexHost({ cliPath, socketPath, signal, timeoutMs 
   const abort = () => close("Codex feedback bridge was cancelled");
   signal?.addEventListener("abort", abort, { once: true });
   try {
-    const info = await request("initialize", { clientInfo: { name: "parallelsandbox_feedback", title: "Parallel Preview feedback bridge", version: "0.1.0" } });
+    const info = await request("initialize", { clientInfo: { name: "parallelsandbox_feedback", title: "ParallelPreview feedback bridge", version: "0.1.0" } });
     send({ method: "initialized", params: {} });
     return {
       info,
