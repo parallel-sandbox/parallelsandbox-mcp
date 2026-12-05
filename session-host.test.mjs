@@ -607,3 +607,12 @@ test("real Claude permission denial stays visible after native-result recovery",
     console.log(`native Claude permission denial and recovery evidence: ${config.stateDir}`);
   } finally { await stop(host); }
 });
+
+test("Claude's default allowed tools cover the feedback tools under every server name a setup can use", () => {
+  const tools = captureNativeProfile("claude-code", {}).PSBX_CLAUDE_ALLOWED_TOOLS.split(",");
+  for (const name of ["mcp__parallelpreview__sandbox_report", "mcp__parallelsandbox__sandbox_report",
+    "mcp__plugin_parallelpreview_parallelpreview__sandbox_review", "mcp__parallelpreview-mcp__sandbox_draft"]) {
+    assert.ok(tools.includes(name), name);
+  }
+  assert.ok(tools.every((tool) => /^mcp__[a-zA-Z0-9_.-]+__sandbox_(report|review|status|draft)$/.test(tool)));
+});

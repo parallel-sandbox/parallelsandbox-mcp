@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { MCP_SERVER_NAMES } from "./feedback-relay.mjs";
 import { isDesignVersion, reportArgs, reviewBox } from "./feedback-relay.mjs";
 import { OAuthSession } from "./oauth.mjs";
 
@@ -28,7 +29,10 @@ const profileAliases = {
   PSBX_GEMINI_TRUST_WORKSPACE: "GEMINI_CLI_TRUST_WORKSPACE", PSBX_GEMINI_VERTEX_AI: "GOOGLE_GENAI_USE_VERTEXAI",
   PSBX_GEMINI_PROJECT: "GOOGLE_CLOUD_PROJECT", PSBX_GEMINI_LOCATION: "GOOGLE_CLOUD_LOCATION",
 };
-const claudeDefaultTools = "mcp__parallelsandbox__sandbox_report,mcp__parallelsandbox__sandbox_review,mcp__parallelsandbox__sandbox_status,mcp__parallelsandbox__sandbox_draft";
+// Claude names a configured server's tools mcp__<server>__<tool>, and mcp__plugin_<plugin>_<server>__<tool> when its
+// Claude Code plugin added the server (the plugin and the server share the name).
+const claudeDefaultTools = MCP_SERVER_NAMES.flatMap((server) => [`mcp__${server}__`, `mcp__plugin_${server}_${server}__`])
+  .flatMap((prefix) => ["sandbox_report", "sandbox_review", "sandbox_status", "sandbox_draft"].map((tool) => prefix + tool)).join(",");
 
 // Capture only named, nonsecret native settings, including empty settings so a
 // recovery shell cannot silently broaden permissions or change the model.

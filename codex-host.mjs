@@ -7,11 +7,10 @@ import { lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { isDesignVersion, reportArgs, reviewBox } from "./feedback-relay.mjs";
+import { MCP_SERVER_NAMES, isDesignVersion, reportArgs, reviewBox } from "./feedback-relay.mjs";
 
-// The MCP server name is whatever the person configured: parallelpreview now, parallelsandbox in earlier setups.
 export const CODEX_REVIEW_TOOLS = Object.freeze(["sandbox_review", "sandbox_draft"]
-  .flatMap((tool) => ["parallelpreview", "parallelpreview-mcp", "parallelsandbox", "parallelsandbox-mcp"].map((server) => `mcp__${server}__${tool}`)));
+  .flatMap((tool) => MCP_SERVER_NAMES.map((server) => `mcp__${server}__${tool}`)));
 export const CODEX_FEEDBACK_CAPABILITY = "codex/turn-start-tool-output";
 export const defaultCodexStateDir = () => join(homedir(), ".cache", "parallelsandbox", "codex-feedback");
 const hash = (value) => createHash("sha256").update(value).digest("hex");

@@ -40,6 +40,8 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 export const VERSION = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
+// The MCP server name is whatever the person configured: parallelpreview now, parallelsandbox in earlier setups.
+export const MCP_SERVER_NAMES = Object.freeze(["parallelpreview", "parallelpreview-mcp", "parallelsandbox", "parallelsandbox-mcp"]);
 // Whether relay version a is older than b; a relay that names no version predates the field.
 export function versionBelow(a, b) {
   if (!a) return true;
