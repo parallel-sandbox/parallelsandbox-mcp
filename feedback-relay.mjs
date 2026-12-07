@@ -17,7 +17,9 @@
 //                          chosen when the follow-up is sent, so feedback arriving after the turn ended is not left waiting
 //               and acknowledges host acceptance only after the host took the follow-up.
 //               A Claude Code follow-up no waiter is left to take (the conversation is closed or was stopped
-//               by Claude Desktop) is reported to the App as host_inactive, so the person can resume it.
+//               by Claude Desktop) continues that session with `claude --resume`, and a Codex thread no running Codex
+//               has loaded with `codex exec resume`, once the person agreed to that at install (feedback-resume.mjs);
+//               otherwise, or when the session was deleted, it is reported to the App as host_inactive.
 //               Each ticket binds on its own: one the server refuses never holds up the others.
 //   adapter  -> when that conversation reads the report with sandbox_report, acknowledges `read`.
 // One relay per machine and credential makes one long poll for all of its conversations (POST
@@ -37,6 +39,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { claudeInvocation, codexInvocation, codexRollout, dropRefused, followUpEntry, readResumeInfo, resumeAllowed, resumeBlocker, resumeCommandName, startResume } from "./feedback-resume.mjs";
 
 const run = promisify(execFile);
 export const VERSION = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
@@ -55,7 +58,7 @@ export const HOOK_HOSTS = Object.freeze(["claude-code", "cursor", "gemini", "cod
 export const CAPABILITIES = Object.freeze({ codex: "codex/thread-queue", "claude-code": "claude-code/async-rewake", cursor: "cursor/stop-followup", gemini: "gemini-cli/after-agent" });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const sha = (...parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
-export const defaultFeedbackDir = (env = process.env) => env.PSBX_FEEDBACK_DIR || join(homedir(), ".cache", "parallelsandbox", "feedback");
+export const defaultFeedbackDir = (env = process.env, home = homedir()) => env.PSBX_FEEDBACK_DIR || join(home, ".cache", "parallelsandbox", "feedback");
 // A design version (sandbox_draft, id dsn_…) belongs to the account and the
 // conversation that drew it, not to a box, even when the tool was given a box id.
 export const isDesignVersion = (reviewId) => typeof reviewId === "string" && reviewId.startsWith("dsn_");
@@ -235,7 +238,7 @@ export function createFeedbackRoute({ apiUrl, mcpUrl, agentId, authorizedFetch, 
       if (threadId) {
         cliPromise ||= findCli({ env });
         const cliPath = await cliPromise;
-        if (cliPath) ticket.codex = { threadId, cliPath, codexHome: env.CODEX_HOME || "" };
+        if (cliPath) { ticket.codex = { threadId, cliPath, codexHome: env.CODEX_HOME || "" }; ticket.cwd = process.cwd(); }
       }
       writeJson(file, ticket);
       await spawnRelay({ dir, credKey, env, log });
@@ -405,12 +408,14 @@ export const CLAIM_BATCH_MAX = 200;
 export const HEARTBEAT_MS = 60_000, PRESENCE_STALE_MS = 3 * 60_000;
 // A Claude Code conversation that is not running is checked again at most this often (ps per live waiter).
 const HOST_CHECK_MS = 5000;
+// When a continued turn that failed is tried again; after the last, its follow-up waits for the conversation's next start.
+export const RESUME_RETRY_MS = Object.freeze([60_000, 5 * 60_000, 30 * 60_000]);
 // An older server answers the batch routes with 404 (no such route) or 405.
 const missingRoute = (status) => status === 404 || status === 405;
 const chunks = (list, n) => { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; };
 
 // keepMs: how long a delivery's journal and mail, and an attach file whose ticket is gone, are kept (reports are kept 7 days).
-export async function runRelay({ dir, credKey, env = process.env, fetchImpl, queue = codexQueue, once = false, idleExitMs = 60_000, scanMs = 1000, claimWaitSec = 25, bindRetryMs = BIND_RETRY_MS, bindRetryMaxMs = BIND_RETRY_MAX_MS, hostGraceMs = HOST_GRACE_MS, heartbeatMs = HEARTBEAT_MS, keepMs = TICKET_LIFETIME_MS, waiting = waiterRunning, signal, print = console.log }) {
+export async function runRelay({ dir, credKey, env = process.env, fetchImpl, queue = codexQueue, once = false, idleExitMs = 60_000, scanMs = 1000, claimWaitSec = 25, bindRetryMs = BIND_RETRY_MS, bindRetryMaxMs = BIND_RETRY_MAX_MS, hostGraceMs = HOST_GRACE_MS, heartbeatMs = HEARTBEAT_MS, keepMs = TICKET_LIFETIME_MS, waiting = waiterRunning, resumer = { blocker: resumeBlocker, start: startResume }, resumeRetryMs = RESUME_RETRY_MS, signal, print = console.log }) {
   const p = paths(dir);
   privateDir(p.run); privateDir(p.journal); privateDir(p.mail);
   const attachFiles = jsonFiles(p.attach), ticketFiles = jsonFiles(p.tickets), journalFiles = jsonFiles(p.journal);
@@ -430,7 +435,7 @@ export async function runRelay({ dir, credKey, env = process.env, fetchImpl, que
   // Tickets that could not be bound or read, by ticket key: { sig, message, retryAt, delay }.
   // retryAt is Infinity for a refusal: that ticket is tried again only after its file changes (sig).
   const setAside = new Map();
-  let fetcher = fetchImpl, lastWork = Date.now(), batch = true, claimWake = null;
+  let fetcher = fetchImpl, lastWork = Date.now(), batch = true, claimWake = null, lastResumeSweep = 0;
   try {
     const fetcherFor = async (mcpUrl) => {
       if (!fetcher) {
@@ -478,6 +483,83 @@ export async function runRelay({ dir, credKey, env = process.env, fetchImpl, que
       }
       return file.route;
     };
+    // A conversation not running any more continues with its client's own resume command (feedback-resume.mjs).
+    // One continued turn per conversation at a time. The follow-up is in the conversation once, whatever becomes of the
+    // turn: a Claude Code turn that fails is tried again (resumeRetryMs) and, when its message reached the transcript,
+    // keeps it out of the mailbox and resumes at the entry before it; a Codex turn that fails is queued only when its
+    // message is not in the thread.
+    const resuming = new Set(), resumeChecked = new Map(), blockers = new Map();
+    const resumeInfo = (host, id, extra = {}) => { const info = readResumeInfo(dir, host, id); return info || Object.keys(extra).length ? { ...extra, ...(info || {}), host, session: id } : null; };
+    const blocked = async (key, info) => {
+      const why = await resumer.blocker(info);
+      if (why && blockers.get(key) !== why) say("not continuing", key, why === "deleted" ? "- the session was deleted; its feedback stays in the App"
+        : why === "earlier_hooks" ? `- an earlier ParallelPreview hook in its settings would wait inside the continued turn; npx -y parallelpreview-mcp install ${info.host} replaces it` : `(${why})`);
+      blockers.set(key, why);
+      return why;
+    };
+    const continueCodex = async (consumer, event) => {
+      const id = consumer.target.id, key = `codex ${id}`;
+      if (!resumeAllowed(dir, "codex") || desktopCodex(consumer.target.codex.cliPath) || resuming.has(key)) return 0;
+      const info = resumeInfo("codex", id, { cwd: consumer.ticket.cwd, codexHome: consumer.target.codex.codexHome });
+      if (await blocked(key, info)) return 0;
+      resuming.add(key);
+      try {
+        return resumer.start(codexInvocation(info, followUpText(event), { cli: consumer.target.codex.cliPath, dir }), { dir, host: "codex", session: id, onExit: (code) => {
+          resuming.delete(key);
+          if (code === 0) return say("continued turn of codex thread", id, "finished");
+          if (followUpEntry(codexRollout(info), event)) return say("codex exec resume of thread", id, "exited with", code, "- its follow-up is in the thread already and is not queued again");
+          say("codex exec resume of thread", id, "exited with", code, "- queueing the follow-up for its next start");
+          queue({ ...consumer.target.codex, threadId: id }, followUpText(event)).catch((err) => say("codex queue:", err.message));
+        } });
+      } catch (err) { resuming.delete(key); say("cannot start codex exec resume:", err.message); return 0; }
+    };
+    const continueClaude = async (consumer, j, jpath) => {
+      const key = `${j.host} ${j.target}`, retry = j.resume;
+      if (j.host !== "claude-code" || !resumeAllowed(dir, j.host)) return false;
+      if (retry && (retry.over || Date.now() < retry.nextAt)) return false;
+      if (resuming.has(key)) return true; // its continued turn takes the next follow-up when it is done
+      if (Date.now() - (j.mailedAt || 0) < hostGraceMs) return false;
+      // Between two checks the conversation counts as about to be continued, unless the last check found it could not be.
+      if (!once) { if (Date.now() - (resumeChecked.get(key) || 0) < HOST_CHECK_MS) return !blockers.get(key); resumeChecked.set(key, Date.now()); }
+      if (await waiting({ dir, host: j.host, session: j.target })) return false;
+      const info = resumeInfo(j.host, j.target);
+      if (await blocked(key, info)) return false;
+      // A follow-up a failed turn left in the transcript was taken from the mailbox then and stays taken.
+      const replace = retry?.replace, handed = join(p.mail, sessionKey(j.host, j.target), `${j.eventId}.handed`);
+      if (!replace) {
+        const entry = mailFor({ dir, host: j.host, session: j.target }).find((m) => m.mail.eventId === j.eventId);
+        if (!entry || !takeMail(entry, `resume:${process.pid}`)) return false;
+      }
+      resuming.add(key);
+      try {
+        const pid = resumer.start(claudeInvocation(info, followUpText(j), { dir, env, replace }), { dir, host: j.host, session: j.target, onExit: (code) => {
+          resuming.delete(key);
+          const now = orNull(() => readJson(jpath));
+          if (code === 0) {
+            if (now?.resume) { const { resume, ...rest } = now; writeJson(jpath, rest); }
+            return say("continued turn of", key, "finished");
+          }
+          const landed = followUpEntry(info.transcript, j), attempts = (retry?.attempts || 0) + 1;
+          const refused = !!replace && dropRefused(dir, j.host, j.target);
+          const over = refused || attempts > resumeRetryMs.length || (!!landed && !landed.parentUuid);
+          if (!landed) orNull(() => unlinkSync(handed));
+          if (now) writeJson(jpath, { ...now, ...(landed ? {} : { state: "mailed" }), hostInactive: false,
+            resume: { attempts, nextAt: Date.now() + (resumeRetryMs[attempts - 1] || 0), ...(landed?.uuid ? { replace: landed } : {}), ...(over ? { over: true } : {}) } });
+          say(resumeCommandName(j.host, info), "exited with", code, "-", refused ? "the conversation went on after its follow-up, which stays in it"
+            : landed ? (over ? "its follow-up stays in the conversation" : "its follow-up stays in the conversation and is sent again in place of the failed turn")
+              : over ? "its follow-up waits for the conversation's next start" : "its follow-up waits for the conversation's next start or the next try");
+        } });
+        const now = orNull(() => readJson(jpath)) || j;
+        writeJson(jpath, { ...now, resumedAt: Date.now(), resumePid: pid });
+        say("continued", key, "with", resumeCommandName(j.host, info), replace ? "in place of its failed turn" : "", "for report", j.reportId);
+        return true;
+      } catch (err) {
+        resuming.delete(key);
+        if (!replace) orNull(() => unlinkSync(handed));
+        say("cannot continue", key, ":", err.message);
+        return false;
+      }
+    };
     const deliver = async (consumer, event) => {
       const jpath = join(p.journal, `${sha(consumer.id, event.eventId).slice(0, 40)}.json`);
       let j = orNull(() => readJson(jpath));
@@ -489,7 +571,13 @@ export async function runRelay({ dir, credKey, env = process.env, fetchImpl, que
         const queued = consumer.target.kind === "codex" && !(await waiting({ dir, host: "codex", session: consumer.target.id }));
         j = { consumerId: consumer.id, agentId: consumer.agentId, host: consumer.target.host, target: consumer.target.id, eventId: event.eventId, ...(event.boxId ? { boxId: event.boxId } : {}), reviewId: event.reviewId, reportId: event.reportId, leaseToken: event.leaseToken, state: "sending" };
         writeJson(jpath, j);
-        if (queued) {
+        const continued = queued && await continueCodex(consumer, event);
+        if (continued) {
+          j.queuedId = `exec:${continued}`;
+          j.state = "handed";
+          handOverAttach(event);
+          say("continued codex thread", consumer.target.id, "with codex exec resume for report", event.reportId);
+        } else if (queued) {
           try { j.queuedId = await queue({ ...consumer.target.codex, threadId: consumer.target.id }, followUpText(event)); }
           catch (err) { if (!err.uncertain) unlinkSync(jpath); throw err; }
           j.state = "handed";
@@ -556,19 +644,22 @@ export async function runRelay({ dir, credKey, env = process.env, fetchImpl, que
         if (controller.signal.aborted) break;
         const jpath = join(p.journal, name), j = file.value;
         if (Date.now() - (j?.mailedAt || file.st.mtimeMs) > keepMs) { dropDelivery(jpath, j); continue; }
-        if (!j || j.state !== "mailed") continue;
+        // A follow-up a failed continued turn left in the conversation is tried again until the conversation read it.
+        const retrying = j?.state === "accepted" && !!j.resume?.replace && !j.resume.over;
+        if (!j || (j.state !== "mailed" && !retrying)) continue;
         const consumer = consumers.get(j.consumerId);
         if (!consumer) continue;
         const retry = retryAt.get(j.eventId);
         if (retry && Date.now() < retry.at) continue;
         try {
-          if (existsSync(join(p.mail, sessionKey(j.host, j.target), `${j.eventId}.handed`))) {
+          if (retrying) await continueClaude(consumer, j, jpath);
+          else if (existsSync(join(p.mail, sessionKey(j.host, j.target), `${j.eventId}.handed`))) {
             try {
               await request(consumer.ticket, consumer.agentId, `/${encodeURIComponent(consumer.id)}/ack`, { eventId: j.eventId, reportId: j.reportId, leaseToken: j.leaseToken, state: "host_accepted" });
               writeJson(jpath, { ...j, state: "accepted", acceptedAt: Date.now() });
               say("acknowledged", j.reportId, "accepted");
             } catch (err) { if (err.status !== 409) throw err; } // Lease expired: the next claim renews it.
-          } else await reportHost(consumer, j, jpath);
+          } else if (!(await continueClaude(consumer, j, jpath))) await reportHost(consumer, j, jpath);
           retryAt.delete(j.eventId);
         } catch (err) {
           if (controller.signal.aborted) break;
@@ -749,6 +840,14 @@ export async function runRelay({ dir, credKey, env = process.env, fetchImpl, que
       for (const key of bound.keys()) if (!seen.has(key)) bound.delete(key);
       // An attach file outlives its ticket only when a relay stopped between removing the two.
       for (const [name, a] of attached) if (!tickets.has(name) && Date.now() - a.st.mtimeMs > keepMs) orNull(() => unlinkSync(join(p.attach, name)));
+      // How to continue a conversation is kept as long as a review of it could still bring feedback.
+      if (Date.now() - lastResumeSweep > 3600_000) {
+        lastResumeSweep = Date.now();
+        for (const name of list(p.run)) if (/^resume-[0-9a-f]{40}\.(json|log)$/.test(name)) {
+          const st = lstatSync(join(p.run, name), { throwIfNoEntry: false });
+          if (st && Date.now() - st.mtimeMs > keepMs) orNull(() => unlinkSync(join(p.run, name)));
+        }
+      }
       if (!controller.signal.aborted) for (const id of consumers.keys()) if (!wanted.has(id)) { consumers.delete(id); changed = true; }
       return { active, firstError, changed };
     };

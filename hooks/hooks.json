@@ -1,0 +1,29 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "mcp__.*__sandbox_(review|report|draft)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "npx -y parallelpreview-mcp@0.9.2 hook --host claude-code --source plugin",
+            "asyncRewake": true,
+            "timeout": 604800
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "npx -y parallelpreview-mcp@0.9.2 hook --host claude-code --source plugin",
+            "asyncRewake": true,
+            "timeout": 604800
+          }
+        ]
+      }
+    ]
+  }
+}

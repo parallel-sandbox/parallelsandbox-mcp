@@ -17,7 +17,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { LoginRequired, OAuthSession } from "./oauth.mjs";
+import { clientDisplayName, LoginRequired, OAuthSession } from "./oauth.mjs";
 import { createClaudeChannel, CLAUDE_CHANNEL_CAPABILITIES, CLAUDE_CHANNEL_INSTRUCTIONS } from "./claude-channel.mjs";
 import { createCodexFeedback } from "./codex-host.mjs";
 import { createFeedbackRoute, isDesignVersion, reviewBox } from "./feedback-relay.mjs";
@@ -28,10 +28,11 @@ import { sessionBridge } from "./session-bridge.mjs";
 // 交件綁在箱子上；草稿的一版（dsn_）不屬於箱子，工具有沒有給箱子 id 都不帶箱子去綁、去讀。
 const HANDOFF_TOOLS = new Set(["sandbox_review", "sandbox_draft"]);
 
-// Subcommands share this bin: host hooks, their one-time install, and the feedback relay.
+// Subcommands share this bin: host hooks, the one-step setup of a client and its undo, and the background service.
 const subcommand = process.argv[2];
 if (subcommand === "hook") process.exit(await (await import("./feedback-hook.mjs")).hookMain(process.argv.slice(2)));
-if (subcommand === "install") process.exit((await import("./feedback-install.mjs")).installMain(process.argv.slice(2)));
+if (subcommand === "install" || subcommand === "uninstall") process.exit(await (await import("./feedback-install.mjs")).installMain(process.argv.slice(2)));
+if (subcommand === "service") process.exit(await (await import("./feedback-service.mjs")).serviceMain());
 
 const API_KEY = process.env.PARALLELSANDBOX_API_KEY || "";
 const MCP_URL = process.env.PARALLELSANDBOX_MCP_URL || "https://mcp.parallelpreview.com/mcp";
@@ -277,7 +278,8 @@ console.log(JSON.stringify(pruneEntries(dest, hexes)));
 
 const log = (...args) => console.error("[parallelpreview-mcp]", ...args);
 
-const oauth = API_KEY ? null : new OAuthSession({ mcpUrl: MCP_URL, log });
+// 登入完成導去的「已連上」頁寫是哪個 AI 工具：initialize 報的 clientInfo（登入一定在握手之後）
+const oauth = API_KEY ? null : new OAuthSession({ mcpUrl: MCP_URL, log, clientName: () => clientDisplayName(server.getClientVersion?.() ?? { name: process.env.PSBX_FEEDBACK_HOST }) });
 const authorizedFetch = (url, init) => oauth ? oauth.fetch(url, init) : fetch(url, init);
 
 const remote = new Client({ name: "parallelpreview-mcp", version: "0.9.1" });

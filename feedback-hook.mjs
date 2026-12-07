@@ -12,10 +12,17 @@
 //                does not start a turn from codex queue on its own, so this hook is how feedback reaches it.
 // Cursor, Gemini and Codex have no idle wake: their end-of-turn hook holds for a bounded time right
 // after a review was requested, and otherwise hands over waiting feedback at the next turn end.
+// Claude Code and Codex hooks also record how their conversation is continued once it is not running
+// (feedback-resume.mjs). A turn the relay continued that way (PSBX_RESUMED_TURN) attaches its reviews and waits for
+// nothing: it ends, and the relay continues the conversation again when the next feedback comes.
+// When Claude Code runs more than one set of these hooks (the plugin's next to a copy in the settings, or one from an
+// earlier release), only one of them waits (feedback-hook-settings.mjs); the others attach and record, and end.
 import { execFile } from "node:child_process";
 import { appendFileSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
+import { claudeResumeInfo, codexResumeInfo, recordResumeInfo } from "./feedback-resume.mjs";
+import { hookSets, waitingSet } from "./feedback-hook-settings.mjs";
 import { alive, attachReview, attachSiblings, parentOf, defaultFeedbackDir, dirWatch, isDesignVersion, mailFor, orNull, paths, privateDir, readJson, sessionExpectsFeedback, sessionKey, takeMail, ticketKey, waiterPidFile, waiterRunning } from "./feedback-relay.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -166,6 +173,27 @@ export async function desktopConversation({ env = process.env, ps = parentOf } =
   return parent && DESKTOP_APP.test(parent.exe) ? name : "";
 }
 
+// The Claude Code executable running this conversation (CLAUDE_PID), so the relay continues it with the same one.
+export async function claudeCli({ env = process.env, ps = parentOf } = {}) {
+  const pid = Number(env.CLAUDE_PID);
+  if (!(pid > 1)) return "";
+  const exe = (await ps(pid).catch(() => null))?.exe || "";
+  return exe.startsWith("/") ? exe : "";
+}
+
+// The settings a Claude Code conversation loads (--setting-sources user,project,local, from CLAUDE_PID's command line);
+// "" for all of them.
+export async function claudeSettingSources({ env = process.env, argsOf = commandArgs } = {}) {
+  const pid = Number(env.CLAUDE_PID);
+  if (!(pid > 1)) return "";
+  const args = await argsOf(pid).catch(() => []);
+  for (let i = 0; i < args.length; i++) {
+    const value = args[i] === "--setting-sources" ? args[i + 1] : args[i].startsWith("--setting-sources=") ? args[i].slice("--setting-sources=".length) : null;
+    if (value != null) return /^[a-z]+(,[a-z]+)*$/.test(value) ? value : "";
+  }
+  return "";
+}
+
 // The hook never fails its host, so whatever keeps a review from its conversation is written here
 // (<feedback dir>/run/hook.log) instead of disappearing with the hook's exit code 0.
 export function hookLog(dir, line) {
@@ -182,7 +210,7 @@ export async function readHookInput(stream = process.stdin) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-export async function runHook({ host, raw, dir = defaultFeedbackDir(), env = process.env, foreground = hostRunsHookInForeground, conversation = desktopConversation, out = (s) => process.stdout.write(s), err = (s) => process.stderr.write(s), log = (line) => hookLog(dir, line) }) {
+export async function runHook({ host, raw, source = "", dir = defaultFeedbackDir(), env = process.env, sets = (cwd, sources) => hookSets("claude-code", { env, cwd, sources }), settingSources = claudeSettingSources, foreground = hostRunsHookInForeground, conversation = desktopConversation, out = (s) => process.stdout.write(s), err = (s) => process.stderr.write(s), log = (line) => hookLog(dir, line) }) {
   if (host === "claude-code" && !isClaudeCodeHook(raw, env)) return 0;
   const input = hookInput(host, raw);
   if (typeof input.session !== "string" || !input.session) return 0;
@@ -195,11 +223,23 @@ export async function runHook({ host, raw, dir = defaultFeedbackDir(), env = pro
   }
   attachSiblings({ dir, host, session: input.session });
 
+  // Only a conversation that expects feedback is ever continued, so only its hook records how.
+  const sources = host === "claude-code" ? await settingSources({ env }) : "";
+  if ((host === "claude-code" || host === "codex") && [input.session, cliSession].some((session) => sessionExpectsFeedback({ dir, host, session }))) {
+    try {
+      const info = host === "codex" ? codexResumeInfo({ raw, env }) : claudeResumeInfo({ raw, cliSession, env, cli: await claudeCli({ env }), settingSources: sources });
+      recordResumeInfo(dir, host, input.session, info);
+    } catch (e) { log(`${host} could not record how to continue session ${input.session}: ${e?.message || e}`); }
+  }
+  if (env.PSBX_RESUMED_TURN === "1") { if (host !== "claude-code") out("{}"); return 0; }
+
   if (host === "claude-code") {
     // One background waiter per conversation; the next one starts at the next review/report call.
     // Reviews attached under the CLI session id before 0.7.2 still expire within 7 days: keep watching them.
     const also = input.session === cliSession ? [] : [cliSession];
     if (![input.session, ...also].some((session) => sessionExpectsFeedback({ dir, host, session }))) return 0;
+    const waits = waitingSet({ sets: sets(env.CLAUDE_PROJECT_DIR || (typeof raw.cwd === "string" ? raw.cwd : ""), sources), event, tool: input.tool, source });
+    if (!waits.mine) { log(`claude-code ${event} of session ${input.session}: the ParallelPreview hooks in ${waits.other.file} wait for its feedback${waits.other.earlier ? " (an earlier release; npx -y parallelpreview-mcp install claude-code replaces them)" : ""}`); return 0; }
     // In the foreground only a review still open for the person waits. Waiting after sandbox_report, at
     // SessionStart or after a review that returned its report would hold that report from the conversation
     // until the next one came: hand over a follow-up already waiting and return.
@@ -239,10 +279,11 @@ export async function runHook({ host, raw, dir = defaultFeedbackDir(), env = pro
 export async function hookMain(argv = process.argv.slice(2)) {
   const i = argv.indexOf("--host");
   const host = i >= 0 ? argv[i + 1] : "";
+  const s = argv.indexOf("--source"), source = s >= 0 ? argv[s + 1] || "" : "";
   if (!["claude-code", "cursor", "gemini", "codex"].includes(host)) { process.stderr.write("hook --host <claude-code|cursor|gemini|codex>\n"); return 0; }
   let raw = {};
   try { raw = JSON.parse((await readHookInput()) || "{}"); }
   catch (e) { hookLog(defaultFeedbackDir(), `${host} hook input unreadable: ${e?.code || e?.message || e}`); } // Never break the host over a malformed input.
-  try { return await runHook({ host, raw }); }
+  try { return await runHook({ host, raw, source }); }
   catch (e) { process.stderr.write(`parallelsandbox hook: ${e?.message || e}\n`); if (host !== "claude-code") process.stdout.write("{}"); return 0; }
 }

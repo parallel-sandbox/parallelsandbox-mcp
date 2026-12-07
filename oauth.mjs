@@ -40,6 +40,34 @@ export function connectionPage(language, connected) {
   return `<!doctype html><html lang="${locale}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} — ParallelPreview</title><style>body{margin:0;background:#f7f7f3;color:#151713;font:16px/1.65 system-ui,sans-serif}main{max-width:36rem;margin:20vh auto;padding:24px}h1{font-size:32px;line-height:1.2}p{color:#4a4e45}</style><main><p>ParallelPreview</p><h1>${title}</h1><p>${message}</p></main></html>`;
 }
 
+// MCP clientInfo 報的名字換成人看得懂的 AI 工具名（claude-code、codex-mcp-client、cursor-vscode、gemini-cli-mcp-client）；
+// 認不得的用它自己報的 title 或 name，沒有回空字串（「已連上」頁會寫通稱）。
+export function clientDisplayName(info) {
+  const name = String(info?.name || "");
+  if (/^codex/i.test(name)) return "Codex";
+  if (/claude/i.test(name)) return "Claude Code";
+  if (/cursor/i.test(name)) return "Cursor";
+  if (/gemini/i.test(name)) return "Gemini CLI";
+  return String(info?.title || name).replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 60);
+}
+
+// 連上之後導去的「已連上」頁：開在登入（同意頁）的那個 App 網域，才是已登入的狀態。那是 control 的 APP_URL（兩個 App 網域的登入各自記）；
+// APP_URL 換網域時這裡一起換。自己架的 MCP 網址不在表上，回 null，照舊顯示轉接器自己的連線頁。
+const CONNECTED_APP_ORIGINS = {
+  "mcp.parallelpreview.com": "https://app.parallelsandbox.com",
+  "mcp.parallelsandbox.com": "https://app.parallelsandbox.com",
+  "mcp.dev.parallelsandbox.com": "https://app.dev.parallelsandbox.com",
+};
+
+export function connectedPageUrl(mcpUrl, clientName) {
+  let host;
+  try { host = new URL(mcpUrl).hostname; } catch { return null; }
+  if (!Object.hasOwn(CONNECTED_APP_ORIGINS, host)) return null;
+  const url = new URL("/connected", CONNECTED_APP_ORIGINS[host]);
+  if (clientName) url.searchParams.set("client", clientName);
+  return url.href;
+}
+
 // A directory lock is shared by every adapter for this endpoint. Never steal a live
 // owner's lock, even when the computer has slept through the refresh or sign-in.
 async function locked(path, work, timeoutMs = 30_000) {
@@ -82,8 +110,9 @@ async function locked(path, work, timeoutMs = 30_000) {
 }
 
 export class OAuthSession {
-  constructor({ mcpUrl, directory = process.env.PARALLELSANDBOX_AUTH_DIR || join(homedir(), ".parallelsandbox"), log = () => {}, open = openBrowser }) {
+  constructor({ mcpUrl, directory = process.env.PARALLELSANDBOX_AUTH_DIR || join(homedir(), ".parallelsandbox"), log = () => {}, open = openBrowser, clientName = () => "" }) {
     this.mcpUrl = new URL(mcpUrl).href;
+    this.clientName = clientName;
     this.directory = directory;
     this.log = log;
     this.open = open;
@@ -255,7 +284,10 @@ export class OAuthSession {
           ...this.tokenOptions(state), authorizationCode, codeVerifier, redirectUri: redirectUrl,
         });
         this.saveTokens(state, tokens);
-        callbackResponse?.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(connectionPage(callbackLanguage, true));
+        // 連上了：瀏覽器帶到 App 的「已連上」頁（裝手機 App 的 QR 在那裡）；推不出 App 網域就照舊顯示自己的連線頁
+        const connected = connectedPageUrl(this.mcpUrl, this.clientName());
+        if (connected) callbackResponse?.writeHead(302, { Location: connected, "Cache-Control": "no-store" }).end();
+        else callbackResponse?.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(connectionPage(callbackLanguage, true));
       } catch (err) {
         if (callbackResponse && !callbackResponse.writableEnded) {
           callbackResponse.writeHead(500, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(connectionPage(callbackLanguage, false));

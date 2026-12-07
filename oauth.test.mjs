@@ -294,3 +294,18 @@ test("connection page follows the browser language", async () => {
   assert.ok(connectionPage("ko-KR", false).includes("<h1>연결하지 못했어요</h1>"));
   assert.ok(connectionPage("vi", false).includes("<h1>Kết nối không thành công</h1>"));
 });
+
+test("signing in sends the browser to the app's connected page, named after the AI tool", async () => {
+  const { clientDisplayName, connectedPageUrl } = await import("./oauth.mjs");
+  assert.equal(clientDisplayName({ name: "claude-code" }), "Claude Code");
+  assert.equal(clientDisplayName({ name: "codex-mcp-client" }), "Codex");
+  assert.equal(clientDisplayName({ name: "cursor-vscode" }), "Cursor");
+  assert.equal(clientDisplayName({ name: "gemini-cli-mcp-client" }), "Gemini CLI");
+  assert.equal(clientDisplayName({ name: "some-client", title: "Some Client\n" }), "Some Client");
+  assert.equal(clientDisplayName(undefined), "");
+  assert.equal(connectedPageUrl("https://mcp.parallelpreview.com/mcp", "Claude Code"), "https://app.parallelsandbox.com/connected?client=Claude+Code");
+  assert.equal(connectedPageUrl("https://mcp.parallelsandbox.com/mcp", ""), "https://app.parallelsandbox.com/connected");
+  assert.equal(connectedPageUrl("https://mcp.dev.parallelsandbox.com/mcp", "Codex"), "https://app.dev.parallelsandbox.com/connected?client=Codex");
+  // A self-hosted endpoint has no known app domain: the adapter keeps its own connection page.
+  assert.equal(connectedPageUrl("http://127.0.0.1:8080/mcp", "Codex"), null);
+});

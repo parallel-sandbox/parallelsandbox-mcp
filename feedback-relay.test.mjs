@@ -10,6 +10,9 @@ import { attachReview, attachSiblings, codexQueue, codexThreadId, createFeedback
 import { desktopConversation, foregroundHookArgs, hookInput, hostAncestors, hostGone, hostRunsHookInForeground, isClaudeCodeHook, reviewAwaitsPerson, reviewFromResult, runHook } from "./feedback-hook.mjs";
 import { hooksInstalled, hostConfig, hostFromClient, install, installNote, mergeHooks, reviewInstallNote, selfCommand, setupInstructions } from "./feedback-install.mjs";
 
+// Hooks read the settings of the computer they run on: these tests run against an empty home.
+process.env.HOME = mkdtempSync(join(tmpdir(), "psbx-home-"));
+
 const T = "01a0f429-b209-77a2-b784-f314221e0c91";
 const RID = "11111111-2222-3333-4444-555555555555";
 const tmp = () => mkdtempSync(join(tmpdir(), "psbx-fr-"));
@@ -620,7 +623,7 @@ test("usage note appears only for a hook host without hooks, and disappears afte
   assert.match(installNote("codex-mcp-client", { home, env }).usage, /install codex/);
   assert.equal(installNote("unknown", { home, env }), null);
   const note = installNote("claude-code", { home, env });
-  assert.match(note.usage, /ask them now, in this conversation, whether you may run this once: .*install claude-code/);
+  assert.match(note.usage, /ask them now, in this conversation, whether you may set this up once; when they agree, run: .*install claude-code --yes/);
   assert.match(reviewInstallNote("claude-code", { id: "b1", reviewId: "r1" }, { home, env }), /sandbox_review with \{"id":"b1","reviewId":"r1","waitSec":0\}/);
   const designNote = reviewInstallNote("claude-code", { reviewId: "dsn_abc" }, { home, env });
   assert.doesNotMatch(designNote, /call sandbox_review with/, "a design version cannot be re-registered through sandbox_review");
@@ -640,7 +643,8 @@ test("usage note appears only for a hook host without hooks, and disappears afte
   assert.match(setupInstructions({ home, env }), /Codex: .*install codex/);
   install("codex", { home, env, command: "psbx" });
   trustCodexHooks(env.CODEX_HOME);
-  assert.equal(setupInstructions({ home, env }), "", "nothing to say once every client is set up");
+  assert.match(setupInstructions({ home, env, platform: "linux" }), /Claude Code, for feedback that arrives while the conversation is not running: .*install claude-code --yes/);
+  assert.equal(setupInstructions({ home, env, platform: "win32" }), "", "nothing to say once every client is set up");
   assert.equal(selfCommand("/u/.npm/_npx/abc/node_modules/parallelpreview-mcp/index.mjs"), "npx -y parallelpreview-mcp");
   assert.equal(selfCommand("/src/pkg/index.mjs", "/bin/node"), '"/bin/node" "/src/pkg/index.mjs"');
 });
