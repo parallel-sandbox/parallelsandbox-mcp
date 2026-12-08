@@ -8,7 +8,7 @@ import { claudeSettingSources, runHook } from "./feedback-hook.mjs";
 import { claudeInvocation, claudeProjectName, DROP_REFUSED, followUpEntry, readResumeInfo, resumeBlocker, resumeConsentFile, resumeLogFile, startResume, toolPrefix } from "./feedback-resume.mjs";
 import { claudePlugin, hooksInstalled, installMain, installNote, mcpRegistered, setup, setupInstructions, setupPlan } from "./feedback-install.mjs";
 import { hookCommandVersion, hookSets, isEarlierHook } from "./feedback-hook-settings.mjs";
-import { pendingCredentials, runService, serviceArgs, serviceInstalled, serviceName, serviceUnit } from "./feedback-service.mjs";
+import { installService, pendingCredentials, runService, serviceAgreed, serviceArgs, serviceInstalled, serviceName, serviceUnit, upgradeService } from "./feedback-service.mjs";
 
 // Hooks read the settings of the computer they run on: these tests run against an empty home.
 process.env.HOME = mkdtempSync(join(tmpdir(), "psbx-home-"));
@@ -372,6 +372,63 @@ test("the service keeps a relay for every signed-in account with an open review,
   assert.doesNotMatch(plist.content, /PARALLELSANDBOX_AUTH_DIR/);
   assert.match(serviceUnit({ platform: "linux", home: "/h", args: ["/bin/node", "/x/index.mjs", "service"], env: { PATH: "/p" }, dir: "/t/fb" }).file, /parallelpreview-feedback-[0-9a-f]{8}\.service$/);
   assert.ok(readdirSync(dir).length > 0);
+});
+
+test("a service an earlier release installed is not installed: install puts this release in its place", async () => {
+  const home = tmp(), dir = join(home, "fb"), env = { PSBX_FEEDBACK_DIR: dir, PATH: "/usr/bin" };
+  const npx = (release) => ["/opt/node/bin/npx", "-y", `parallelpreview-mcp@${release}`, "service"];
+  const exec = async () => {};
+  await installService({ hosts: ["codex"], home, env, platform: "darwin", args: npx("0.9.2"), exec, uid: 501 });
+  assert.equal(serviceAgreed({ home, env, platform: "darwin" }), true);
+  assert.equal(serviceInstalled({ home, env, platform: "darwin", args: npx("0.9.2") }), true);
+  assert.equal(serviceInstalled({ home, env, platform: "darwin", args: npx(VERSION) }), false, "the unit runs 0.9.2");
+  const plan = setupPlan("codex", { home, env, platform: "darwin", args: npx(VERSION) });
+  assert.deepEqual(plan.map((p) => [p.step, p.done]), [["mcp", false], ["hooks", true], ["service", false]]);
+  assert.match(plan[2].text, /replacing the one an earlier ParallelPreview release set up/);
+  assert.doesNotMatch(setupInstructions({ home, env, platform: "darwin" }), /Codex, for feedback/, "agreed once: the adapter keeps it on its release");
+});
+
+test("an adapter of a newer release moves the agreed service to it, keeping the rest of the unit", async () => {
+  const home = tmp(), dir = join(home, "fb");
+  const npx = (release) => ["/opt/node/bin/npx", "-y", `parallelpreview-mcp@${release}`, "service"];
+  const ran = [];
+  const exec = async (cmd, args) => { ran.push([cmd, ...args].join(" ")); };
+  // Installed from a terminal with its PATH; the adapter that upgrades runs with another one.
+  await installService({ hosts: ["claude-code", "codex"], home, env: { PSBX_FEEDBACK_DIR: dir, PATH: "/terminal/bin:/usr/bin" }, platform: "darwin", args: npx("0.9.2"), exec, uid: 501 });
+  const consentedAt = readJson(resumeConsentFile(dir)).consentedAt;
+  const adapter = { home, env: { PSBX_FEEDBACK_DIR: dir, PATH: "/app/bin" }, platform: "darwin", exec, uid: 501 };
+  ran.length = 0;
+  assert.equal(await upgradeService({ ...adapter, args: npx("0.9.1") }), null, "never back to an older release");
+  assert.deepEqual(await upgradeService({ ...adapter, args: npx(VERSION) }), { from: "0.9.2", to: VERSION });
+  const { file: unitFile } = serviceUnit({ home, env: adapter.env, platform: "darwin" }), { label } = serviceName(dir, home);
+  const unit = readFileSync(unitFile, "utf8");
+  assert.match(unit, new RegExp(`<string>parallelpreview-mcp@${VERSION.replace(/\./g, "\\.")}</string>`));
+  assert.doesNotMatch(unit, /parallelpreview-mcp@0\.9\.2/);
+  assert.match(unit, /<key>PATH<\/key><string>\/terminal\/bin:\/usr\/bin<\/string>/, "the PATH the install wrote");
+  assert.deepEqual(readJson(resumeConsentFile(dir)), { consentedAt, version: VERSION, hosts: ["claude-code", "codex"] });
+  assert.deepEqual(ran, [`launchctl bootout gui/501/${label}`, `launchctl bootstrap gui/501 ${unitFile}`]);
+  assert.equal(serviceInstalled({ ...adapter, args: npx(VERSION) }), true);
+  assert.equal(await upgradeService({ ...adapter, args: npx(VERSION) }), null, "already on this release");
+  // Without consent nothing is touched; another adapter that holds the lock does it.
+  const other = tmp();
+  assert.equal(await upgradeService({ home: other, env: { PSBX_FEEDBACK_DIR: join(other, "fb") }, platform: "darwin", args: npx(VERSION), exec }), null);
+  await installService({ hosts: ["codex"], home: other, env: { PSBX_FEEDBACK_DIR: join(other, "fb"), PATH: "/p" }, platform: "linux", args: npx("0.9.2"), exec, uid: 501 });
+  writeFileSync(join(paths(join(other, "fb")).run, "service-upgrade.lock"), "1");
+  assert.equal(await upgradeService({ home: other, env: { PSBX_FEEDBACK_DIR: join(other, "fb"), PATH: "/p" }, platform: "linux", args: npx(VERSION), exec }), null, "another adapter is at it");
+  const stale = new Date(Date.now() - 120_000);
+  utimesSync(join(paths(join(other, "fb")).run, "service-upgrade.lock"), stale, stale);
+  assert.deepEqual(await upgradeService({ home: other, env: { PSBX_FEEDBACK_DIR: join(other, "fb"), PATH: "/p" }, platform: "linux", args: npx(VERSION), exec }), { from: "0.9.2", to: VERSION }, "a lock left for a minute is taken over");
+  assert.match(readFileSync(serviceUnit({ home: other, env: { PSBX_FEEDBACK_DIR: join(other, "fb"), PATH: "/p" }, platform: "linux" }).file, "utf8"), new RegExp(`^ExecStart=.*parallelpreview-mcp@${VERSION.replace(/\./g, "\\.")}`, "m"));
+});
+
+test("launchd bootstrap is tried again while the instance bootout stopped is still going away", async () => {
+  const home = tmp(), dir = join(home, "fb");
+  let bootstraps = 0;
+  const exec = async (cmd, args) => { if (args[0] === "bootstrap" && ++bootstraps < 3) throw Object.assign(new Error("failed"), { stderr: "Bootstrap failed: 5: Input/output error" }); };
+  await installService({ hosts: ["codex"], home, env: { PSBX_FEEDBACK_DIR: dir, PATH: "/p" }, platform: "darwin", args: ["/bin/node", "/x/index.mjs", "service"], exec, uid: 501 });
+  assert.equal(bootstraps, 3);
+  const never = async (cmd, args) => { if (args[0] === "bootstrap") throw Object.assign(new Error("failed"), { stderr: "Bootstrap failed: 5: Input/output error" }); };
+  await assert.rejects(installService({ hosts: ["codex"], home, env: { PSBX_FEEDBACK_DIR: dir, PATH: "/p" }, platform: "darwin", args: ["/bin/node", "/x/index.mjs", "service"], exec: never, uid: 501 }), /Bootstrap failed/);
 });
 
 // ---------- a follow-up is in a conversation once ----------

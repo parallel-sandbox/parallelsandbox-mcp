@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { MCP_SERVER_NAMES } from "./feedback-relay.mjs";
 import { RESUME_HOSTS } from "./feedback-resume.mjs";
-import { installService, SERVICE_HOSTS, serviceInstalled, serviceUnit, uninstallService } from "./feedback-service.mjs";
+import { installService, SERVICE_HOSTS, serviceAgreed, serviceInstalled, serviceUnit, uninstallService } from "./feedback-service.mjs";
 import { claudePlugin, hookSets, isOurHook, settingsFile } from "./feedback-hook-settings.mjs";
 
 export { claudePlugin };
@@ -208,7 +208,7 @@ export function setupPlan(host, { service = true, ...opts } = {}) {
     { step: "mcp", done: !!registered, text: registered ? `MCP server: already set up (${registered === "plugin" ? "ParallelPreview plugin" : registered})`
       : `MCP server "parallelpreview" in ${host === "claude-code" ? "Claude Code's user settings (claude mcp add --scope user)" : mcpFile(host, opts)}` },
     hooksStep(host, config, plugin, opts),
-    ...(unit ? [{ step: "service", done: serviceInstalled(opts), text: `Background service (${unit.kind}: ${unit.file}), always running on this computer: ${SERVICE_PURPOSE[host]}` }] : []),
+    ...(unit ? [{ step: "service", done: serviceInstalled(opts), text: `Background service (${unit.kind}: ${unit.file})${!serviceInstalled(opts) && existsSync(unit.file) ? ", replacing the one an earlier ParallelPreview release set up" : ""}, always running on this computer: ${SERVICE_PURPOSE[host]}` }] : []),
   ];
 }
 
@@ -314,7 +314,8 @@ export function reviewInstallNote(clientName, { id, reviewId }, opts = {}) {
 // Server instructions (system prompt level) for clients not fully set up on this machine.
 export function setupInstructions(opts = {}) {
   const missing = HOOK_HOSTS_NEEDED.filter((h) => !hooksInstalled(h, opts));
-  const noService = !serviceInstalled(opts) && serviceUnit(opts) ? SERVICE_HOSTS.filter((h) => !missing.includes(h)) : [];
+  // A service the person already agreed to is kept on this release by the adapter itself (upgradeService).
+  const noService = !serviceAgreed(opts) && serviceUnit(opts) ? SERVICE_HOSTS.filter((h) => !missing.includes(h)) : [];
   if (!missing.length && !noService.length) return "";
   return [
     "App feedback setup: feedback the person submits in the ParallelPreview App returns to the conversation that requested the review. Each client is set up once per computer with one command; it changes the person's settings, so it runs only with their consent (ask them in this conversation, then run it):",

@@ -5,12 +5,12 @@
 // (feedback-resume.mjs). `install` sets it up with the person's consent and records that consent in run/resume.json;
 // `uninstall` removes both.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { credentialKey, defaultFeedbackDir, orNull, paths, privateDir, readJson, sha, sleep, spawnDetachedRelay, VERSION, writeJson } from "./feedback-relay.mjs";
+import { credentialKey, defaultFeedbackDir, orNull, paths, privateDir, readJson, sha, sleep, spawnDetachedRelay, VERSION, versionBelow, writeJson } from "./feedback-relay.mjs";
 import { resumeConsentFile } from "./feedback-resume.mjs";
 
 const run = promisify(execFile);
@@ -43,8 +43,9 @@ export function serviceUnit({ platform = process.platform, home = homedir(), arg
   const auth = env.PARALLELSANDBOX_AUTH_DIR || "";
   if (platform === "darwin") {
     const log = join(paths(dir).run, "service.log");
+    const program = args.map((a) => `    <string>${xml(a)}</string>`).join("\n");
     return {
-      kind: "launchd", file: join(home, "Library", "LaunchAgents", `${LABEL}.plist`),
+      kind: "launchd", file: join(home, "Library", "LaunchAgents", `${LABEL}.plist`), program,
       content: `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -52,7 +53,7 @@ export function serviceUnit({ platform = process.platform, home = homedir(), arg
   <key>Label</key><string>${LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-${args.map((a) => `    <string>${xml(a)}</string>`).join("\n")}
+${program}
   </array>
   <key>EnvironmentVariables</key>
   <dict>
@@ -68,17 +69,19 @@ ${args.map((a) => `    <string>${xml(a)}</string>`).join("\n")}
 </dict>
 </plist>
 `,
-      start: (uid) => [["launchctl", ["bootout", `gui/${uid}/${LABEL}`], true], ["launchctl", ["bootstrap", `gui/${uid}`, join(home, "Library", "LaunchAgents", `${LABEL}.plist`)]]],
+      // bootout returns before the instance it stops has gone, and bootstrap fails until it has: tried again for 5 s.
+      start: (uid) => [["launchctl", ["bootout", `gui/${uid}/${LABEL}`], true], ["launchctl", ["bootstrap", `gui/${uid}`, join(home, "Library", "LaunchAgents", `${LABEL}.plist`)], false, 20]],
       stop: (uid) => [["launchctl", ["bootout", `gui/${uid}/${LABEL}`], true]],
     };
   }
+  const program = `ExecStart=${args.map(unitQuote).join(" ")}`;
   if (platform === "linux") return {
-    kind: "systemd", file: join(env.XDG_CONFIG_HOME || join(home, ".config"), "systemd", "user", UNIT),
+    kind: "systemd", file: join(env.XDG_CONFIG_HOME || join(home, ".config"), "systemd", "user", UNIT), program,
     content: `[Unit]
 Description=ParallelPreview: returns App feedback to the AI conversation that asked for it
 
 [Service]
-ExecStart=${args.map(unitQuote).join(" ")}
+${program}
 Environment=${unitQuote(`PATH=${path}`)}
 Environment=${unitQuote(`PSBX_FEEDBACK_DIR=${dir}`)}${auth ? `
 Environment=${unitQuote(`PARALLELSANDBOX_AUTH_DIR=${auth}`)}` : ""}
@@ -94,14 +97,62 @@ WantedBy=default.target
   return null;
 }
 
-export const serviceInstalled = (opts = {}) => {
+// The person agreed to a service on this computer: its unit is there and their consent is recorded.
+export const serviceAgreed = (opts = {}) => {
   const unit = serviceUnit(opts);
   return !!unit && existsSync(unit.file) && !!orNull(() => readJson(resumeConsentFile(opts.dir || defaultFeedbackDir(opts.env))));
 };
 
+// Installed: the person agreed to it and its unit runs this same package (a unit an earlier release wrote runs that release).
+export const serviceInstalled = (opts = {}) => {
+  const unit = serviceUnit(opts);
+  return serviceAgreed(opts) && !!orNull(() => readFileSync(unit.file, "utf8").includes(unit.program));
+};
+
+// The npm release a unit runs (parallelpreview-mcp@<release>); none for a checkout or a global install.
+const pinnedRelease = (text) => /parallelpreview-mcp@(\d[^\s"<]*)/.exec(text || "")?.[1] || null;
+
+// The part of a unit that names what it runs: launchd's ProgramArguments array, systemd's ExecStart line.
+const PROGRAM = { launchd: /(<key>ProgramArguments<\/key>\s*<array>\n)[\s\S]*?(\n\s*<\/array>)/, systemd: /^ExecStart=.*$/m };
+
+// A service the person agreed to runs the newest release an adapter on this computer runs: an adapter of a newer release
+// than the unit's puts its own release in the unit and restarts it; the rest of the unit (PATH, folders) stays as the
+// install wrote it. One adapter at a time does it (run/service-upgrade.lock, taken over after a minute); the others then
+// find the unit current.
+export async function upgradeService({ exec = (cmd, args) => run(cmd, args, { timeout: 30_000 }), uid = process.getuid?.() ?? 0, ...opts } = {}) {
+  const unit = serviceUnit(opts), dir = opts.dir || defaultFeedbackDir(opts.env);
+  const consent = orNull(() => readJson(resumeConsentFile(dir)));
+  const text = unit && orNull(() => readFileSync(unit.file, "utf8"));
+  const from = pinnedRelease(text), to = pinnedRelease(unit?.program);
+  if (!consent || !from || !to || !versionBelow(from, to)) return null;
+  privateDir(paths(dir).run);
+  const lock = join(paths(dir).run, "service-upgrade.lock");
+  const take = () => { try { writeFileSync(lock, String(process.pid), { flag: "wx" }); return true; } catch (err) { if (err.code === "EEXIST") return false; throw err; } };
+  if (!take()) {
+    if (Date.now() - (orNull(() => statSync(lock).mtimeMs) ?? Date.now()) < 60_000) return null;
+    orNull(() => unlinkSync(lock));
+    if (!take()) return null;
+  }
+  try {
+    const next = unit.kind === "launchd" ? text.replace(PROGRAM.launchd, (_, open, close) => `${open}${unit.program}${close}`) : text.replace(PROGRAM.systemd, unit.program);
+    if (next === text) return null;
+    writeFileSync(unit.file, next, { mode: 0o644 });
+    writeJson(resumeConsentFile(dir), { ...consent, version: VERSION });
+    await runAll(unit.start(uid), exec);
+    return { from, to };
+  } finally { orNull(() => unlinkSync(lock)); }
+}
+
+// [command, args, mayFail, retries]: a command that fails is tried again every 250 ms, up to retries more times.
 async function runAll(commands, exec) {
-  for (const [cmd, args, mayFail] of commands) {
-    try { await exec(cmd, args); } catch (err) { if (!mayFail) throw new Error(`${cmd} ${args.join(" ")}: ${(err.stderr || err.message || "").toString().trim()}`); }
+  for (const [cmd, args, mayFail, retries = 0] of commands) {
+    for (let attempt = 0; ; attempt++) {
+      try { await exec(cmd, args); break; } catch (err) {
+        if (attempt < retries) { await sleep(250); continue; }
+        if (!mayFail) throw new Error(`${cmd} ${args.join(" ")}: ${(err.stderr || err.message || "").toString().trim()}`);
+        break;
+      }
+    }
   }
 }
 

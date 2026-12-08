@@ -21,6 +21,7 @@ import { clientDisplayName, LoginRequired, OAuthSession } from "./oauth.mjs";
 import { createClaudeChannel, CLAUDE_CHANNEL_CAPABILITIES, CLAUDE_CHANNEL_INSTRUCTIONS } from "./claude-channel.mjs";
 import { createFeedbackRoute, isDesignVersion, reviewBox, VERSION } from "./feedback-relay.mjs";
 import { reviewInstallNote, setupInstructions } from "./feedback-install.mjs";
+import { upgradeService } from "./feedback-service.mjs";
 import { sessionBridge } from "./session-bridge.mjs";
 
 // 交出去等人回話的工具：交件，以及草稿的每一版。人在 App 上的回報都照同一條路回到這個對話。
@@ -2376,6 +2377,7 @@ if (connect) {
   stdioReady = true;
   // Without a connection yet: keep connecting, or start the sign-in (it opens the browser) while the client works.
   if (!connected) startConnecting();
+  upgradeService().then((r) => r && log(`background service now runs ${r.to} (was ${r.from})`), (err) => log(`background service not upgraded: ${err.message}`));
 }
 
 export { AGENT_ID, archiveCommit, baselineDest, boxRel, cleanRefusal, copyInto, depsPlan, dropIgnored, gitFileList, globMatcher, ignoredTopLevel, largestDirs, localTool, matchStartedBox, networkCode, networkFailure, onlyList, presence, pruneEntries, pull as pullTool, repoName, reviewWaitBudget, setBoxExecForTest, setBoxGetForTest, staleEntries, staleSyncWarning, startPresence, sync as syncTool, toolsHash, treeFileList, uncommittedPaths, unpackDirectory, watchForExit, workRel };
