@@ -1,6 +1,7 @@
 # parallelpreview-mcp
 
 [![parallel-sandbox/parallelsandbox-mcp MCP server](https://glama.ai/mcp/servers/parallel-sandbox/parallelsandbox-mcp/badges/score.svg)](https://glama.ai/mcp/servers/parallel-sandbox/parallelsandbox-mcp)
+[![ParallelPreview MCP connector](https://glama.ai/mcp/connectors/com.parallelpreview/parallelpreview/badges/score.svg)](https://glama.ai/mcp/connectors/com.parallelpreview/parallelpreview)
 
 ParallelPreview puts the versions your AI hands over in one row on the web, nothing to install: open one, use it like a real user, talk and circle what's wrong, and the AI makes the next one. That's how you iterate fast on your user experience. Versions from tasks your AI runs at once all land there, and you can pass one waiting for you to someone else to try.
 
