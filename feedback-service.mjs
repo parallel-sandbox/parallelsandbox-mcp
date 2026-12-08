@@ -1,8 +1,9 @@
 // The background service: `parallelpreview-mcp service`, kept running by launchd (macOS) or a systemd user unit
 // (Linux). It keeps one relay running for every signed-in account with a review still open on this computer, also
-// while no AI client runs and after a restart, so feedback reaches a conversation that is not running: the relay
-// continues it with its client's own resume command (feedback-resume.mjs). `install` sets it up with the person's
-// consent and records that consent in run/resume.json; `uninstall` removes both.
+// while no AI client runs and after a restart, so feedback reaches a conversation that is not running: a Codex thread
+// through its own Codex queue (feedback-relay.mjs codexQueue), a Claude Code session continued with claude --resume
+// (feedback-resume.mjs). `install` sets it up with the person's consent and records that consent in run/resume.json;
+// `uninstall` removes both.
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -15,6 +16,8 @@ import { resumeConsentFile } from "./feedback-resume.mjs";
 const run = promisify(execFile);
 const INDEX = join(dirname(fileURLToPath(import.meta.url)), "index.mjs");
 export const LABEL = "com.parallelpreview.feedback";
+// The clients `install` offers the service to.
+export const SERVICE_HOSTS = Object.freeze(["claude-code", "codex"]);
 export const UNIT = "parallelpreview-feedback.service";
 // One service per feedback directory: the default one has the plain names, any other (PSBX_FEEDBACK_DIR) its own.
 export function serviceName(dir, home = homedir()) {

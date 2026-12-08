@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { attachReview, createFeedbackRoute, followUpText, mailFor, paths, readJson, runRelay, sessionKey, sleep, ticketKey, VERSION, waiterPidFile, writeJson } from "./feedback-relay.mjs";
 import { claudeSettingSources, runHook } from "./feedback-hook.mjs";
-import { claudeInvocation, claudeProjectName, codexInvocation, codexRollout, DROP_REFUSED, followUpEntry, readResumeInfo, resumeBlocker, resumeConsentFile, resumeLogFile, startResume, toolPrefix } from "./feedback-resume.mjs";
+import { claudeInvocation, claudeProjectName, DROP_REFUSED, followUpEntry, readResumeInfo, resumeBlocker, resumeConsentFile, resumeLogFile, startResume, toolPrefix } from "./feedback-resume.mjs";
 import { claudePlugin, hooksInstalled, installMain, installNote, mcpRegistered, setup, setupInstructions, setupPlan } from "./feedback-install.mjs";
 import { hookCommandVersion, hookSets, isEarlierHook } from "./feedback-hook-settings.mjs";
 import { pendingCredentials, runService, serviceArgs, serviceInstalled, serviceName, serviceUnit } from "./feedback-service.mjs";
@@ -177,37 +177,18 @@ test("a conversation that never handed anything over leaves no record of how to 
   assert.equal(readResumeInfo(dir, "claude-code", S), null);
 });
 
-test("Codex: a thread no Codex has open is continued with codex exec resume; Codex Desktop and a running Codex keep codex queue", async () => {
-  const project = tmp();
-  const thread = async (cliPath, blocker) => {
-    const dir = tmp();
-    mkdirSync(paths(dir).run, { recursive: true });
-    writeJson(resumeConsentFile(dir), { consentedAt: "now" });
-    const cwd = process.cwd();
-    process.chdir(project);
-    try { await route(dir, { findCli: async () => cliPath }).trackReview({ boxId: "box1", reviewId: "rev1", clientName: "codex-mcp-client", meta: { threadId: T } }); }
-    finally { process.chdir(cwd); }
-    const be = backend([{ boxId: "box1", reviewId: "rev1", reportId: RID }]);
-    const queued = [], { started, resumer } = fakeResumer(blocker);
-    await runRelay({ dir, credKey: credOf(dir), fetchImpl: be.fetchImpl, once: true, print: () => {}, waiting: async () => false, resumer, queue: async (target, text) => { queued.push(text); return "q1"; } });
-    return { started, queued, be };
-  };
-  const cli = await thread("/usr/local/bin/codex");
-  assert.equal(cli.queued.length, 0);
-  assert.equal(cli.started.length, 1);
-  const { inv } = cli.started[0];
-  assert.equal(inv.command, "/usr/local/bin/codex");
-  assert.deepEqual(inv.args.slice(0, 5), ["exec", "--json", "--skip-git-repo-check", "-C", project]);
-  assert.deepEqual(inv.args.slice(-3), ["resume", T, "-"]);
-  assert.match(inv.stdin, /sandbox_report tool/);
-  assert.equal(cli.be.acked.get(RID), "host_accepted");
-  const desktop = await thread("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex");
-  assert.equal(desktop.started.length, process.platform === "darwin" ? 0 : 1, "Codex Desktop runs the queued follow-up when its wake link opens");
-  const busy = await thread("/usr/local/bin/codex", async () => "codex_running");
-  assert.deepEqual([busy.started.length, busy.queued.length], [0, 1]);
-  const approved = codexInvocation({ session: T, cwd: "/p", server: "parallelpreview" }, "hi").args.filter((a) => a.includes("approval_mode"));
-  assert.ok(approved.some((a) => a.includes(".sandbox_sync.")) && approved.some((a) => a.includes(".sandbox_review.")), "what the box needs for the next version");
-  assert.ok(!approved.some((a) => /\.sandbox_(pull|secrets|feedback|publish_version|takeover)\./.test(a)), "not what writes this computer's files, secrets or outside");
+test("Codex is never continued by the relay itself: with the person's consent too, its follow-up goes into the thread's Codex queue", async () => {
+  const dir = tmp();
+  mkdirSync(paths(dir).run, { recursive: true });
+  writeJson(resumeConsentFile(dir), { consentedAt: "now" });
+  await route(dir, { findCli: async () => "/usr/local/bin/codex" }).trackReview({ boxId: "box1", reviewId: "rev1", clientName: "codex-mcp-client", meta: { threadId: T } });
+  const be = backend([{ boxId: "box1", reviewId: "rev1", reportId: RID }]);
+  const queued = [], { started, resumer } = fakeResumer();
+  await runRelay({ dir, credKey: credOf(dir), fetchImpl: be.fetchImpl, once: true, print: () => {}, waiting: async () => false, resumer, queue: async (target, text) => { queued.push([target.threadId, text]); return "q1"; } });
+  assert.equal(started.length, 0);
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0][0], T);
+  assert.equal(be.acked.get(RID), "host_accepted");
 });
 
 test("a fake claude CLI is continued for real: once, in the session's folder, with the follow-up on stdin", async () => {
@@ -324,7 +305,8 @@ test("Codex, Cursor and Gemini CLI each get their MCP server and hooks in one st
   writeFileSync(join(env.CODEX_HOME, "config.toml"), 'model = "gpt-5"\n');
   const exec = async () => {};
   const codex = await setup("codex", { home, env, exec, platform: "darwin" });
-  assert.deepEqual(codex.done.map((d) => d.step), ["mcp", "hooks", "service"]);
+  assert.deepEqual(codex.done.map((d) => d.step), ["mcp", "service"], "Codex needs no hooks");
+  assert.equal(existsSync(join(env.CODEX_HOME, "hooks.json")), false);
   const toml = readFileSync(join(env.CODEX_HOME, "config.toml"), "utf8");
   assert.match(toml, /^model = "gpt-5"\n\n\[mcp_servers\.parallelpreview\]\ncommand = /);
   assert.match(toml, /tool_timeout_sec = 3900/);
@@ -453,47 +435,13 @@ test("a retried turn that succeeds ends the retries", async () => {
   assert.equal(starts.length, 2);
 });
 
-test("the follow-up is found only as the message itself, in a Claude Code transcript and a Codex rollout", () => {
+test("the follow-up is found only as the message itself in a Claude Code transcript", () => {
   const dir = tmp(), event = { boxId: "box1", reviewId: "rev1", reportId: RID }, text = followUpText(event);
   const claude = join(dir, "c.jsonl");
   writeFileSync(claude, [followUpLine("a", null, "hi"), JSON.stringify({ type: "user", uuid: "b", parentUuid: "a", message: { role: "user", content: [{ type: "tool_result", content: `quoted: ${text}` }] } })].join("\n"));
   assert.equal(followUpEntry(claude, event), null, "a tool result quoting it is not the message");
   writeFileSync(claude, [followUpLine("a", null, "hi"), followUpLine("b", "a", text), followUpLine("c", "a", text)].join("\n"));
   assert.deepEqual(followUpEntry(claude, event), { uuid: "c", parentUuid: "a" }, "the latest try");
-  const home = join(dir, ".codex"), day = join(home, "sessions", "2026", "12", "07");
-  mkdirSync(day, { recursive: true });
-  const rollout = join(day, `rollout-2026-12-07T01-02-03-${T}.jsonl`);
-  writeFileSync(rollout, `${JSON.stringify({ type: "session_meta", payload: { id: T } })}\n`);
-  assert.equal(codexRollout({ session: T, codexHome: home }), rollout);
-  assert.equal(followUpEntry(rollout, event), null);
-  writeFileSync(rollout, `${JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } })}\n`, { flag: "a" });
-  assert.deepEqual(followUpEntry(rollout, event), {});
-});
-
-test("Codex: a failed codex exec resume whose message is in the thread is not queued again", async () => {
-  const project = tmp(), dir = tmp(), codexHome = tmp();
-  mkdirSync(paths(dir).run, { recursive: true });
-  writeJson(resumeConsentFile(dir), { consentedAt: "now" });
-  const cwd = process.cwd();
-  process.chdir(project);
-  try { await route(dir, { env: { PARALLELSANDBOX_API_KEY: "k", CODEX_HOME: codexHome } }).trackReview({ boxId: "box1", reviewId: "rev1", clientName: "codex-mcp-client", meta: { threadId: T } }); }
-  finally { process.chdir(cwd); }
-  const day = join(codexHome, "sessions", "2026", "12", "07");
-  mkdirSync(day, { recursive: true });
-  const run = async (inThread) => {
-    writeFileSync(join(day, `rollout-x-${T}.jsonl`), inThread ? `${JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: followUpText({ boxId: "box1", reviewId: "rev1", reportId: RID }) } })}\n` : "");
-    const be = backend([{ boxId: "box1", reviewId: "rev1", reportId: RID }]);
-    const queued = [];
-    let exit;
-    await runRelay({ dir, credKey: credOf(dir), fetchImpl: be.fetchImpl, once: true, print: () => {}, waiting: async () => false, queue: async (target, text) => { queued.push(text); return "q1"; },
-      resumer: { blocker: async () => "", start: (inv, { onExit }) => { exit = onExit; return 9; } } });
-    exit(1);
-    await sleep(10);
-    for (const n of readdirSync(paths(dir).journal)) unlinkSync(join(paths(dir).journal, n));
-    return queued.length;
-  };
-  assert.equal(await run(true), 0, "it is in the thread once");
-  assert.equal(await run(false), 1, "not in the thread: queued for its next start");
 });
 
 // ---------- earlier hooks next to these ----------
@@ -526,15 +474,15 @@ test("install replaces the hooks an earlier release wrote, for every client, and
     const home = tmp(), env = { CLAUDE_CONFIG_DIR: join(home, ".claude"), CODEX_HOME: join(home, ".codex"), PSBX_FEEDBACK_DIR: join(home, "fb"), PATH: "/usr/bin" };
     mkdirSync(dirname(hookFile(host, home)), { recursive: true });
     writeFileSync(hookFile(host, home), JSON.stringify({ ...(host === "cursor" ? { version: 1 } : { model: "x" }), hooks: EARLIER[host] }));
-    assert.equal(hooksInstalled(host, { home, env }), false, `${host}: an earlier set is not set up`);
+    assert.equal(hooksInstalled(host, { home, env }), host === "codex", `${host}: an earlier set is not set up (Codex needs none)`);
     const plan = setupPlan(host, { home, env, service: false });
-    assert.match(plan.find((p) => p.step === "hooks").text, /replacing the ones an earlier ParallelPreview release put there/);
+    assert.match(plan.find((p) => p.step === "hooks").text, host === "codex" ? /Codex needs none .* are taken out/ : /replacing the ones an earlier ParallelPreview release put there/);
     await setup(host, { home, env, exec: async () => {}, service: false, command: "npx -y parallelpreview-mcp" });
     const commands = commandsIn(hookFile(host, home));
     assert.ok(!commands.some((c) => c.includes("parallelsandbox-mcp")), `${host}: the earlier hooks are gone`);
-    assert.equal(commands.filter((c) => c.includes(`parallelpreview-mcp hook --host ${host}`)).length, 2, `${host}: one current set`);
+    assert.equal(commands.filter((c) => c.includes(`parallelpreview-mcp hook --host ${host}`)).length, host === "codex" ? 0 : 2, `${host}: one current set`);
     if (host === "claude-code") assert.ok(commands.some((c) => c.includes("board hook")), "the person's own hooks stay");
-    assert.equal(hookSets(host, { home, env }).length, 1);
+    assert.equal(hookSets(host, { home, env }).length, host === "codex" ? 0 : 1);
     assert.equal(setupPlan(host, { home, env, service: false }).find((p) => p.step === "hooks").done, true);
   }
 });
@@ -602,9 +550,6 @@ test("the relay does not continue a conversation whose settings hold an earlier 
   assert.equal(started.length, 0);
   assert.deepEqual(be.host, [[RID, "host_inactive"]]);
   assert.ok(logs.some((l) => /earlier ParallelPreview hook .* install claude-code replaces it/.test(l)));
-  const codexHome = tmp();
-  writeFileSync(join(codexHome, "hooks.json"), JSON.stringify({ hooks: EARLIER.codex }));
-  assert.equal(await resumeBlocker({ host: "codex", session: T, cwd: project, codexHome }, { list: async () => [] }), "earlier_hooks");
 });
 
 test("a conversation started with --setting-sources is continued with them, and only the hooks of those sources count", async () => {

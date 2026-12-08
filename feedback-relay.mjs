@@ -5,21 +5,22 @@
 //               and starts the relay. A design version (dsn_…) has no box: its feedback is bound, claimed and read
 //               by reviewId and reportId alone.
 //   host     -> tells which conversation owns the review:
-//                 Codex: tools/call _meta.threadId (the adapter records it in the ticket); with ParallelPreview's
-//                        Codex hooks installed and trusted, its PostToolUse hook also attaches that thread
+//                 Codex: every tools/call names its thread in _meta (threadId, and x-codex-turn-metadata.thread_id),
+//                        so the adapter records the thread in the ticket itself; Codex needs no hook
 //                 Claude Code, Cursor, Gemini CLI: their after-tool hook attaches its session id
 //   relay    -> registers a feedback consumer per conversation, claims App reports, delivers:
-//                 hook   : a private mailbox the conversation's hook waits on (feedback-hook.mjs); a Codex thread
-//                          takes it here while its Stop hook holds the end of the turn that opened the review
-//                 codex  : otherwise `codex queue --thread` into Codex's own follow-up queue, which a Codex CLI or
-//                          app-server daemon with the thread loaded runs at once, and Codex Desktop runs when its
-//                          wake link opens (codex://threads/wake/<thread id>), even while the conversation is not open;
-//                          chosen when the follow-up is sent, so feedback arriving after the turn ended is not left waiting
+//                 hook   : a private mailbox the conversation's hook waits on (feedback-hook.mjs)
+//                 codex  : `codex queue --thread` into Codex's own queue of that thread, whenever the feedback comes.
+//                          A Codex that has the thread loaded runs it as the thread's next turn (Codex Desktop, and the
+//                          app-server daemon the Codex CLI runs its threads in, also after the terminal closed). A thread
+//                          nothing has loaded is loaded so that it runs: Codex Desktop opens its wake link
+//                          (codex://threads/wake/<thread id>, which also starts Desktop when it is closed), and for the
+//                          CLI the daemon is started and the queue command resumes the thread there (--resume).
 //               and acknowledges host acceptance only after the host took the follow-up.
 //               A Claude Code follow-up no waiter is left to take (the conversation is closed or was stopped
-//               by Claude Desktop) continues that session with `claude --resume`, and a Codex thread no running Codex
-//               has loaded with `codex exec resume`, once the person agreed to that at install (feedback-resume.mjs);
-//               otherwise, or when the session was deleted, it is reported to the App as host_inactive.
+//               by Claude Desktop) continues that session with `claude --resume`, once the person agreed to that at
+//               install (feedback-resume.mjs); otherwise, or when the session was deleted, it is reported to the App as
+//               host_inactive.
 //               Each ticket binds on its own: one the server refuses never holds up the others.
 //   adapter  -> when that conversation reads the report with sandbox_report, acknowledges `read`.
 // One relay per machine and credential makes one long poll for all of its conversations (POST
@@ -39,7 +40,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { claudeInvocation, codexInvocation, codexRollout, dropRefused, followUpEntry, readResumeInfo, resumeAllowed, resumeBlocker, resumeCommandName, startResume } from "./feedback-resume.mjs";
+import { claudeInvocation, dropRefused, followUpEntry, readResumeInfo, resumeAllowed, resumeBlocker, resumeCommandName, startResume } from "./feedback-resume.mjs";
 
 const run = promisify(execFile);
 export const VERSION = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
@@ -238,17 +239,13 @@ export function createFeedbackRoute({ apiUrl, mcpUrl, agentId, authorizedFetch, 
       if (threadId) {
         cliPromise ||= findCli({ env });
         const cliPath = await cliPromise;
-        if (cliPath) { ticket.codex = { threadId, cliPath, codexHome: env.CODEX_HOME || "" }; ticket.cwd = process.cwd(); }
+        if (cliPath) ticket.codex = { threadId, cliPath, codexHome: env.CODEX_HOME || "" };
       }
       writeJson(file, ticket);
       await spawnRelay({ dir, credKey, env, log });
       if (threadId && !ticket.codex) return { automatic: false, host: "codex", reason: "codex_cli_not_found", note: "Set PSBX_CODEX_CLI to this host's absolute codex executable." };
-      // Codex Desktop runs the queued follow-up once woken, so its feedback returns either way (in the same turn through
-      // the Codex hooks, otherwise as the next turn); a Codex CLI conversation gets it in the same turn once the hooks
-      // are installed and trusted.
-      if (ticket.codex) return desktopCodex(ticket.codex.cliPath, platform)
-        ? { automatic: true, host: "codex", route: "Codex Stop hook, or codex queue woken in Codex Desktop", threadId }
-        : { automatic: "when_hooks_installed", host: "codex", route: "Codex Stop hook", threadId };
+      // The follow-up goes into the thread's own Codex queue and runs as its next turn (see codexQueue).
+      if (ticket.codex) return { automatic: true, host: "codex", route: desktopCodex(ticket.codex.cliPath, platform) ? "codex queue, woken in Codex Desktop" : "codex queue, resumed in the Codex app-server daemon", threadId };
       return { automatic: "when_hooks_installed", host: clientName || "unknown", route: "host hook" };
     },
     // The original conversation read this exact report: the App receipt becomes `read`. A design report is read without
@@ -311,8 +308,8 @@ export function attachReview({ dir = defaultFeedbackDir(), host, session, boxId,
   const key = ticketKey(boxId, reviewId);
   const ticket = orNull(() => readJson(join(p.tickets, `${key}.json`)));
   if (!ticket || Date.now() > ticket.expiresAt) return false;
-  // A Codex review belongs to the thread its tool call named; only that thread's own hook takes it over from codex queue.
-  if (ticket.codex && (host !== "codex" || ticket.codex.threadId !== session)) return false;
+  // A Codex review goes to the thread its tool call named (ticket.codex); no hook attaches it.
+  if (ticket.codex) return false;
   privateDir(p.attach);
   const file = join(p.attach, `${key}.json`);
   const prev = orNull(() => readJson(file));
@@ -463,17 +460,10 @@ export async function runRelay({ dir, credKey, env = process.env, fetchImpl, que
       }
     };
     const request = (ticket, agentId, path, body) => call(ticket, agentId, `/v1/feedback-consumers${path}`, body);
-    // A Codex review belongs to the thread its tool call named; whether its Stop hook or codex queue takes a follow-up
-    // is decided when that follow-up is sent (deliver).
+    // A Codex review belongs to the thread its tool call named, and its follow-up goes into that thread's Codex queue.
     const targetOf = (ticket, a) => {
       if (ticket.codex) return { kind: "codex", host: "codex", id: ticket.codex.threadId, codex: ticket.codex };
       return a ? { kind: "hook", host: a.host, id: a.session } : null;
-    };
-    // A review handed over through codex queue: no later Stop hook of that thread holds its turn for it.
-    const handOverAttach = (event) => {
-      const file = join(p.attach, `${ticketKey(event.boxId, event.reviewId)}.json`);
-      const a = orNull(() => readJson(file));
-      if (a && !a.delivered) writeJson(file, { ...a, delivered: Date.now() });
     };
     // Where a ticket's feedback goes, worked out again only when its ticket or attach file changed.
     const routeOf = (file, attach) => {
@@ -483,11 +473,10 @@ export async function runRelay({ dir, credKey, env = process.env, fetchImpl, que
       }
       return file.route;
     };
-    // A conversation not running any more continues with its client's own resume command (feedback-resume.mjs).
+    // A Claude Code conversation not running any more continues with `claude --resume` (feedback-resume.mjs).
     // One continued turn per conversation at a time. The follow-up is in the conversation once, whatever becomes of the
-    // turn: a Claude Code turn that fails is tried again (resumeRetryMs) and, when its message reached the transcript,
-    // keeps it out of the mailbox and resumes at the entry before it; a Codex turn that fails is queued only when its
-    // message is not in the thread.
+    // turn: a turn that fails is tried again (resumeRetryMs) and, when its message reached the transcript, keeps it out
+    // of the mailbox and resumes at the entry before it.
     const resuming = new Set(), resumeChecked = new Map(), blockers = new Map();
     const resumeInfo = (host, id, extra = {}) => { const info = readResumeInfo(dir, host, id); return info || Object.keys(extra).length ? { ...extra, ...(info || {}), host, session: id } : null; };
     const blocked = async (key, info) => {
@@ -496,22 +485,6 @@ export async function runRelay({ dir, credKey, env = process.env, fetchImpl, que
         : why === "earlier_hooks" ? `- an earlier ParallelPreview hook in its settings would wait inside the continued turn; npx -y parallelpreview-mcp install ${info.host} replaces it` : `(${why})`);
       blockers.set(key, why);
       return why;
-    };
-    const continueCodex = async (consumer, event) => {
-      const id = consumer.target.id, key = `codex ${id}`;
-      if (!resumeAllowed(dir, "codex") || desktopCodex(consumer.target.codex.cliPath) || resuming.has(key)) return 0;
-      const info = resumeInfo("codex", id, { cwd: consumer.ticket.cwd, codexHome: consumer.target.codex.codexHome });
-      if (await blocked(key, info)) return 0;
-      resuming.add(key);
-      try {
-        return resumer.start(codexInvocation(info, followUpText(event), { cli: consumer.target.codex.cliPath, dir }), { dir, host: "codex", session: id, onExit: (code) => {
-          resuming.delete(key);
-          if (code === 0) return say("continued turn of codex thread", id, "finished");
-          if (followUpEntry(codexRollout(info), event)) return say("codex exec resume of thread", id, "exited with", code, "- its follow-up is in the thread already and is not queued again");
-          say("codex exec resume of thread", id, "exited with", code, "- queueing the follow-up for its next start");
-          queue({ ...consumer.target.codex, threadId: id }, followUpText(event)).catch((err) => say("codex queue:", err.message));
-        } });
-      } catch (err) { resuming.delete(key); say("cannot start codex exec resume:", err.message); return 0; }
     };
     const continueClaude = async (consumer, j, jpath) => {
       const key = `${j.host} ${j.target}`, retry = j.resume;
@@ -566,22 +539,15 @@ export async function runRelay({ dir, credKey, env = process.env, fetchImpl, que
       if (j && (j.reportId !== event.reportId || j.boxId !== event.boxId)) throw new Error("delivery journal does not match its event");
       if (j?.state === "sending") { say("uncertain earlier codex queue attempt for", event.reportId, "- not repeating"); return; }
       if (!j) {
-        // A Codex thread takes the follow-up in the same turn while its Stop hook holds the end of that turn, and
-        // otherwise as its next turn through codex queue.
-        const queued = consumer.target.kind === "codex" && !(await waiting({ dir, host: "codex", session: consumer.target.id }));
+        // The journal entry is written before anything is sent, and a follow-up is sent once: a Codex queue attempt
+        // whose outcome is unknown stays "sending" and is never repeated, so the thread never runs it twice.
+        const queued = consumer.target.kind === "codex";
         j = { consumerId: consumer.id, agentId: consumer.agentId, host: consumer.target.host, target: consumer.target.id, eventId: event.eventId, ...(event.boxId ? { boxId: event.boxId } : {}), reviewId: event.reviewId, reportId: event.reportId, leaseToken: event.leaseToken, state: "sending" };
         writeJson(jpath, j);
-        const continued = queued && await continueCodex(consumer, event);
-        if (continued) {
-          j.queuedId = `exec:${continued}`;
-          j.state = "handed";
-          handOverAttach(event);
-          say("continued codex thread", consumer.target.id, "with codex exec resume for report", event.reportId);
-        } else if (queued) {
+        if (queued) {
           try { j.queuedId = await queue({ ...consumer.target.codex, threadId: consumer.target.id }, followUpText(event)); }
           catch (err) { if (!err.uncertain) unlinkSync(jpath); throw err; }
           j.state = "handed";
-          handOverAttach(event);
           say("queued report", event.reportId, "as", j.queuedId, "for codex thread", consumer.target.id);
         } else {
           const box = privateDir(join(p.mail, sessionKey(consumer.target.host, consumer.target.id)));
@@ -600,14 +566,13 @@ export async function runRelay({ dir, credKey, env = process.env, fetchImpl, que
         say("acknowledged", event.reportId, j.state);
       }
     };
-    // Claude Code takes a mailed follow-up only through a live waiter, and a Codex thread only through its Stop hook
-    // holding at the end of a turn. While none runs, the conversation is not running (closed, stopped by Claude Desktop
-    // while idle, or a Codex turn that already ended) and the App asks the person to send it a message; the follow-up
-    // stays mailed for the waiter or Stop hook of that conversation's next turn.
+    // Claude Code takes a mailed follow-up only through a live waiter. While none runs, the conversation is not running
+    // (closed, or stopped by Claude Desktop while idle) and the App asks the person to send it a message; the follow-up
+    // stays mailed for the waiter of that conversation's next turn.
     let hostReports = true;
     const hostChecked = new Map(); // eventId -> last check, so a long-running relay runs ps at most every HOST_CHECK_MS
     const reportHost = async (consumer, j, jpath) => {
-      if (!hostReports || !["claude-code", "codex"].includes(consumer.target.host) || Date.now() - (j.mailedAt || 0) < hostGraceMs) return;
+      if (!hostReports || consumer.target.host !== "claude-code" || Date.now() - (j.mailedAt || 0) < hostGraceMs) return;
       if (!once) { if (Date.now() - (hostChecked.get(j.eventId) || 0) < HOST_CHECK_MS) return; hostChecked.set(j.eventId, Date.now()); }
       const inactive = !(await waiting({ dir, host: j.host, session: j.target }));
       if (inactive === !!j.hostInactive) return;
@@ -894,21 +859,30 @@ export function desktopCodex(cliPath, platform = process.platform) {
   return platform === "darwin" && /\.app\/Contents\/Resources\/codex-cli\//.test(cliPath || "");
 }
 
-// Codex Desktop runs a thread's queued follow-up when its wake link opens, whether or not that conversation is open;
-// -g leaves the person's frontmost app in front.
+// Codex Desktop runs a thread's queue once the thread is loaded. A thread it has not loaded (Desktop was restarted
+// since, or is closed) is loaded by its wake link, which starts Desktop when it is not running; -g leaves the person's
+// frontmost app in front, and the window stays on the conversation the person is looking at (Codex 26.1201, 12/8).
 export async function wakeCodexDesktop(threadId, { open = (url) => run("open", ["-g", url], { timeout: 15_000 }) } = {}) {
   await open(`codex://threads/wake/${threadId}`);
 }
 
-export async function codexQueue(target, message, { wake = wakeCodexDesktop, platform = process.platform } = {}) {
+// Hands one follow-up to its Codex thread, as Codex's own queued message: a Codex with the thread loaded runs it as the
+// thread's next turn, after a turn that is running. One that is not loaded is loaded so that it runs:
+//   Codex Desktop  the wake link (wakeCodexDesktop);
+//   Codex CLI      the app-server daemon the CLI runs its threads in (they stay there after the terminal closes) is
+//                  started when it is not running, and `queue --resume` loads the thread there. A daemon that cannot be
+//                  started leaves the message queued for the thread's next start.
+// Returns the queued message id; an error marked uncertain may have queued it.
+export async function codexQueue(target, message, { wake = wakeCodexDesktop, exec = (cmd, args, opts) => run(cmd, args, opts), platform = process.platform } = {}) {
   accessSync(target.cliPath, constants.X_OK);
   const env = { ...process.env, ...(target.codexHome ? { CODEX_HOME: target.codexHome } : {}) };
+  const desktop = desktopCodex(target.cliPath, platform);
+  const resume = !desktop && await exec(target.cliPath, ["app-server", "daemon", "start"], { env, timeout: 60_000, maxBuffer: 1 << 20 }).then(() => true, () => false);
   try {
-    const { stdout } = await run(target.cliPath, ["queue", "--thread", target.threadId, "--message", message], { env, timeout: 60_000, maxBuffer: 1 << 20 });
+    const { stdout } = await exec(target.cliPath, ["queue", "--thread", target.threadId, "--message", message, ...(resume ? ["--resume"] : [])], { env, timeout: 180_000, maxBuffer: 1 << 20 });
     const m = stdout.match(/Queued message (\S+) for thread (\S+?)\.?\s*$/m);
     if (!m || m[2] !== target.threadId) { const err = new Error("codex queue did not confirm the original thread"); err.uncertain = true; throw err; }
-    // The follow-up is in the thread's queue either way; without Codex Desktop running, it waits for the thread's next start.
-    if (desktopCodex(target.cliPath, platform)) await wake(target.threadId).catch(() => {});
+    if (desktop) await wake(target.threadId).catch(() => {});
     return m[1];
   } catch (err) {
     if (err.uncertain) throw err;

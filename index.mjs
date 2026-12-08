@@ -19,8 +19,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { clientDisplayName, LoginRequired, OAuthSession } from "./oauth.mjs";
 import { createClaudeChannel, CLAUDE_CHANNEL_CAPABILITIES, CLAUDE_CHANNEL_INSTRUCTIONS } from "./claude-channel.mjs";
-import { createCodexFeedback } from "./codex-host.mjs";
-import { createFeedbackRoute, isDesignVersion, reviewBox } from "./feedback-relay.mjs";
+import { createFeedbackRoute, isDesignVersion, reviewBox, VERSION } from "./feedback-relay.mjs";
 import { reviewInstallNote, setupInstructions } from "./feedback-install.mjs";
 import { sessionBridge } from "./session-bridge.mjs";
 
@@ -282,7 +281,7 @@ const log = (...args) => console.error("[parallelpreview-mcp]", ...args);
 const oauth = API_KEY ? null : new OAuthSession({ mcpUrl: MCP_URL, log, clientName: () => clientDisplayName(server.getClientVersion?.() ?? { name: process.env.PSBX_FEEDBACK_HOST }) });
 const authorizedFetch = (url, init) => oauth ? oauth.fetch(url, init) : fetch(url, init);
 
-const remote = new Client({ name: "parallelpreview-mcp", version: "0.9.1" });
+const remote = new Client({ name: "parallelpreview-mcp", version: VERSION });
 // 同一個 headers 物件每次請求都會被讀到，所以握手拿到對方是誰之後直接塞進去。
 // 沒有這個，control 只知道「某個 API key 開了箱子」，人在 app 裡看不出是 Claude 還是 Codex 在用。
 const managedSession = sessionBridge();
@@ -486,12 +485,10 @@ async function refreshPresence() {
 
 let leaving = false;
 let claudeChannel = null;
-let codexFeedback = null;
 async function leaveAndExit(code) {
   if (leaving) return;
   leaving = true;
   await claudeChannel?.shutdown();
-  await codexFeedback?.stop();
   if (presenceStarted) {
     clearInterval(heartbeat);
     try { feedbackRoute?.dropPresence(); } catch {}
@@ -1867,48 +1864,97 @@ async function syncFrom({ id, dest, src, given, repo, includeIgnored, commit, sh
 
 // PSBX_ADAPTER_NO_CONNECT 是給測試用的：只載入這支模組拿裡面的純函式，不連遠端、不接 stdio。
 const connect = !process.env.PSBX_ADAPTER_NO_CONNECT;
-if (connect && API_KEY) await connectRemote();
+
+// Starting up has one way in. With credentials (an API key, or a sign-in this computer saved) the adapter connects
+// before it answers the client, for at most CONNECT_WAIT_MS, so the instructions and the tool list it gives describe
+// the connection it has. Without them, or when that takes longer (no network), it answers anyway and keeps
+// connecting in the background. The tool list is always complete: the live list once connected, otherwise the one
+// this release ships (tools.json, catalogue.mjs). A client that reads the list only once (Codex) then has every tool
+// from the start, and when the person signs in during the conversation, the same conversation can use them; a call
+// before that returns the sign-in link. The wait stays under the clients' startup timeouts (Codex: 10 s by default).
+const CATALOGUE = JSON.parse(readFileSync(new URL("./tools.json", import.meta.url), "utf8"));
+const CONNECT_WAIT_MS = Number(process.env.PSBX_ADAPTER_CONNECT_WAIT_MS) || 8_000;
+const RECONNECT_MAX_MS = 60_000;
+let stdioReady = false;
+let connectingLoop = null;
+let lastConnectError = "";
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref?.());
+const hasCredentials = () => !!API_KEY || !!oauth?.hasTokens();
+function startConnecting() {
+  if (connected) return Promise.resolve();
+  connectingLoop ??= (async () => {
+    for (let wait = 2_000; !connected; wait = Math.min(wait * 2, RECONNECT_MAX_MS)) {
+      if (oauth) {
+        const needsPerson = !oauth.hasTokens();
+        // Without a saved sign-in this waits for the person (the link is in oauth.status() meanwhile); when that
+        // fails or times out, the next tool call starts it again.
+        try { await oauth.ensureLogin(); }
+        catch (err) { lastConnectError = err.message; log(err.message); if (needsPerson) return; await pause(wait); continue; }
+      }
+      try {
+        await remote.close().catch(() => {});
+        await connectRemote();
+        lastConnectError = "";
+      } catch (err) {
+        // A saved sign-in that was revoked or expired: the next round signs in again.
+        if (err instanceof LoginRequired) { await pause(1_000); continue; }
+        lastConnectError = networkFailure(err);
+        log(`Connection failed: ${lastConnectError}; retrying in ${Math.round(wait / 1000)}s`);
+        await pause(wait);
+      }
+    }
+    if (stdioReady) checkToolsChanged();
+  })().catch((err) => log(`Connection failed: ${err?.message || err}`)).finally(() => { connectingLoop = null; });
+  return connectingLoop;
+}
+// Resolves once connected, once a sign-in waits for the person (its link is out: waiting longer brings nothing), or after ms.
+async function connectionSettled(ms) {
+  const attempt = startConnecting();
+  let done = false;
+  attempt.finally(() => { done = true; });
+  // A held timer: before stdio starts nothing else keeps the process running while the first attempt is under way.
+  for (const end = Date.now() + ms; !done && !connected && !oauth?.status() && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+}
+if (connect && hasCredentials()) await connectionSettled(CONNECT_WAIT_MS);
 
 // instructions 照 control 給的轉交：client 會放進 agent 的 system prompt（例如用完要填 sandbox_feedback）。
 const feedbackHost = process.env.PSBX_FEEDBACK_HOST || "";
 if (managedSession && feedbackHost) throw new Error("A managed session must have one feedback owner; remove PSBX_FEEDBACK_HOST");
-if (feedbackHost && !["claude-code", "codex"].includes(feedbackHost)) throw new Error("PSBX_FEEDBACK_HOST must be claude-code or codex");
-const server = new Server({ name: "parallelpreview", title: "ParallelPreview", version: "0.9.1" }, {
+// Codex needs no host of its own: every tool call names its thread (feedback-relay.mjs).
+if (feedbackHost && feedbackHost !== "claude-code") throw new Error("PSBX_FEEDBACK_HOST must be claude-code");
+const server = new Server({ name: "parallelpreview", title: "ParallelPreview", version: VERSION }, {
   capabilities: { tools: { listChanged: true }, ...(feedbackHost === "claude-code" ? CLAUDE_CHANNEL_CAPABILITIES : {}) },
-  instructions: [connected ? remote.getInstructions() : "ParallelPreview is signing in. parallelsandbox_connect returns the sign-in link or reports completion; after sign-in its sandbox_* and logs_* tools become available. Each box takes a goal and ends with sandbox_review or sandbox_stop.", feedbackHost === "claude-code" ? CLAUDE_CHANNEL_INSTRUCTIONS : "", !managedSession && !feedbackHost ? setupInstructions() : ""].filter(Boolean).join("\n\n"),
+  instructions: [connected ? remote.getInstructions() : [CATALOGUE.instructions, notConnectedInstructions()].filter(Boolean).join("\n\n"), feedbackHost === "claude-code" ? CLAUDE_CHANNEL_INSTRUCTIONS : "", !managedSession && !feedbackHost ? setupInstructions() : ""].filter(Boolean).join("\n\n"),
 });
 claudeChannel = feedbackHost === "claude-code" ? createClaudeChannel({server, authorizedFetch, apiUrl: API_URL, headers: remoteHeaders, consumerId: AGENT_ID}) : null;
-codexFeedback = feedbackHost === "codex" ? createCodexFeedback({
-  apiUrl: API_URL, headers: remoteHeaders, authorizedFetch,
-  socketPath: process.env.PSBX_CODEX_HOST_SOCKET,
-  stateDir: process.env.PSBX_CODEX_FEEDBACK_DIR,
-  cliPath: process.env.PSBX_CODEX_CLI,
-  callRemoteReport: ({signal, ...reportArgs}) => callWithRetry("sandbox_report", reportArgs, DEFAULT_TIMEOUT_MS, undefined, signal),
-  onState: (state) => log("feedback:", state),
-}) : null;
 // App feedback back to the conversation that asked for the review (see feedback-relay.mjs).
 const feedbackRoute = connect && !managedSession && !feedbackHost ? createFeedbackRoute({
   apiUrl: API_URL, mcpUrl: MCP_URL, agentId: AGENT_ID, authorizedFetch, headers: remoteHeaders, log,
 }) : null;
 // Directory review (Claude, OpenAI) wants a title and all three hints on every tool: sign-in changes only this adapter's own token store.
 const connectTool = { name: "parallelsandbox_connect", description: "Start ParallelPreview sign-in, or report its status. While sign-in is pending the result has a link for the person to sign in and allow their AI tool; once they finish, the next call completes the connection.", inputSchema: { type: "object", properties: {} }, annotations: { title: "Connect ParallelPreview", readOnlyHint: false, destructiveHint: false, openWorldHint: false } };
-let signingIn = null;
-function beginSignIn() {
-  if (signingIn) return;
-  connected = false;
-  signingIn = (async () => {
-    await remote.close();
-    await oauth.ensureLogin();
-    try { await connectRemote(); }
-    catch (err) {
-      if (!(err instanceof LoginRequired)) throw err;
-      // Saved credentials may have expired or been revoked since the last run.
-      await oauth.ensureLogin();
-      await connectRemote();
-    }
-    await server.sendToolListChanged().catch(() => {});
-  })().catch((err) => log(err instanceof LoginRequired ? err.message : `Connection failed: ${err.message}`))
-    .finally(() => { signingIn = null; });
+// What the instructions say while not connected: the tools are listed, and how a call gets through.
+function notConnectedInstructions() {
+  if (oauth && !oauth.hasTokens()) return "ParallelPreview is not signed in on this computer yet. Its tools are listed; the first call returns a sign-in link for the person (parallelsandbox_connect returns it too). After they sign in, call the tool again: this conversation keeps working with them.";
+  return "ParallelPreview is connecting. Its tools are listed; a call made before the connection is up waits for it briefly, and otherwise says why it could not connect.";
+}
+// The sign-in link of a sign-in in progress; it takes a moment to appear after the sign-in starts.
+async function signInLink(waitMs = 10_000) {
+  for (const end = Date.now() + waitMs; ; await pause(100)) {
+    const url = oauth?.status();
+    if (url || Date.now() >= end || (oauth?.hasTokens() && connected)) return url || "";
+  }
+}
+// A tool call that arrives before the connection: wait for it with saved credentials, otherwise hand out the link.
+async function awaitConnection(tool) {
+  if (connected) return null;
+  if (hasCredentials()) await connectionSettled(CONNECT_WAIT_MS);
+  else startConnecting();
+  if (connected) return null;
+  const url = oauth ? await signInLink() : "";
+  if (connected) return null;
+  if (url) return `ParallelPreview is not signed in yet. Ask the person to open this link, sign in and allow access: ${url}\nThen call ${tool} again; this conversation keeps its ParallelPreview tools after sign-in.`;
+  return `ParallelPreview is not connected yet${lastConnectError ? ` (${lastConnectError})` : ""}. It keeps trying; call ${tool} again shortly.`;
 }
 // 工具清單改版：client 只在連線時抓一次清單，長對話裡一直用舊的（9/26 sandbox_start 加了必填的 goal，舊清單沒有那一欄，
 // 連續七次第一次呼叫被拒）。定期問 control 現在的清單，跟上次交給 client 的不一樣就送 notifications/tools/list_changed，
@@ -1940,11 +1986,9 @@ function checkToolsChanged() {
 const STALE_SCHEMA_ERROR = /\b(is|are) required\b/;
 
 server.oninitialized = () => {
-  if (connected && oauth) server.sendToolListChanged().catch(() => {});
   if (connect) setInterval(() => { checkToolsChanged(); }, TOOLS_CHECK_MS).unref();
   if (connect) {
     claudeChannel?.startHandshake().catch((err) => log("channel:", err?.message || err));
-    Promise.resolve(codexFeedback?.start()).catch((err) => log("feedback:", err?.message || err));
     if (feedbackRoute) {
       // A relay that crashed while this host stays open comes back within a minute, and this conversation's
       // presence file is rewritten for it (the relay drops one that went quiet).
@@ -1962,17 +2006,19 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   // Native activation can arrive before ParallelPreview OAuth finishes. Its
   // local ready tool must already be discoverable to answer that exact nonce.
   const localTools = [...(oauth ? [connectTool] : []), ...(claudeChannel?.readyToolDefs || [])];
-  if (oauth && !connected) return { tools: localTools };
-  if (oauth && !oauth.hasTokens()) { beginSignIn(); return { tools: localTools }; }
-  try {
-    const { tools } = await remote.listTools();
-    servedToolsHash = toolsHash(tools);
-    return { tools: [...tools, ...localTools] };
-  } catch (err) {
-    if (!(err instanceof LoginRequired)) throw err;
-    beginSignIn();
-    return { tools: localTools };
+  if (connected) {
+    try {
+      const { tools } = await remote.listTools();
+      servedToolsHash = toolsHash(tools);
+      return { tools: [...tools, ...localTools] };
+    } catch (err) {
+      log("tool list:", err?.message || err);
+      if (err instanceof LoginRequired) { connected = false; startConnecting(); }
+    }
   }
+  // Not connected (yet): this release's list. Once connected, a live list that differs is announced (list_changed).
+  servedToolsHash = toolsHash(CATALOGUE.tools);
+  return { tools: [...CATALOGUE.tools, ...localTools] };
 });
 
 // tellRemoteWhoIsCalling：把呼叫端 initialize 時報的名字轉給 control（X-Psbx-Client）。
@@ -1986,7 +2032,7 @@ function tellRemoteWhoIsCalling() {
 // 連線斷掉時可以直接重試的工具：只讀、或再做一次結果一樣。
 // 會改東西的（exec、sync、start、stop…）一律不重試：連線失敗不代表指令沒跑，重跑等於做兩次 build。
 const RETRY_SAFE = new Set([
-  "sandbox_report", "sandbox_list", "sandbox_get", "sandbox_versions", "sandbox_secrets", "sandbox_environments",
+  "sandbox_report", "sandbox_list", "sandbox_waiting", "sandbox_get", "sandbox_versions", "sandbox_secrets", "sandbox_environments",
   "logs_search", "logs_errors", "logs_tail",
 ]);
 
@@ -2212,12 +2258,11 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
   const { name, arguments: args } = req.params;
   if (claudeChannel?.handlesTool(name)) return await claudeChannel.handleTool(name, args || {});
   if (oauth && name === "parallelsandbox_connect") {
-    if (connected && oauth.hasTokens()) return textResult("ParallelPreview is connected. Its sandbox_* and logs_* tools are ready.");
-    beginSignIn();
-    const url = oauth.status();
-    return textResult(url ? `Sign in and allow ParallelPreview: ${url}\nAfterwards call parallelsandbox_connect again.` : "ParallelPreview is preparing sign-in. Call parallelsandbox_connect again shortly for the link.");
+    const waiting = await awaitConnection(name);
+    return textResult(waiting || "ParallelPreview is connected. Its sandbox_* and logs_* tools are ready.");
   }
-  if (oauth && !connected) { beginSignIn(); return textResult(new LoginRequired().message, true); }
+  const waiting = await awaitConnection(name);
+  if (waiting) return textResult(waiting, true);
   startPresence();
   try {
     if (name === "sandbox_sync" || name === "sandbox_pull") {
@@ -2278,13 +2323,6 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
               ? "App feedback for this review returns to this same conversation as a follow-up message. You may finish your turn; the follow-up tells you which report to read with sandbox_report."
               : missing || "Automatic delivery to this conversation is not available; read a submitted report with sandbox_report."}];
           }
-          const tracked = await codexFeedback?.trackReview({boxId, reviewId: payload.reviewId});
-          if (tracked?.hookMeta) result._meta = {...result._meta, psbxCodexFeedback: tracked.hookMeta};
-          if (codexFeedback && !tracked?.supported) {
-            result.content = [...(result.content || []), {type: "text", text: tracked?.configured
-              ? "Codex automatic feedback pairing is pending its trusted review hook and original App Server thread check. This review result does not confirm an automatic continuation route."
-              : "Codex automatic continuation is unavailable: this adapter has no paired official App Server endpoint. The current Desktop private stdio connection does not provide that endpoint."}];
-          }
         } catch (err) {
           log("feedback binding:", err?.message || err);
           result.content = [...(result.content || []), {type: "text", text: "The review card was created, but its automatic feedback route could not be registered. This result does not mean that a stopped conversation will restart. Keep this reviewId; the saved report can still be recovered with sandbox_report."}];
@@ -2307,8 +2345,8 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
     return result;
   } catch (err) {
     if (!(err instanceof LoginRequired)) throw err;
-    beginSignIn();
-    return textResult(err.message, true);
+    connected = false;
+    return textResult(await awaitConnection(name) || err.message, true);
   }
 });
 
@@ -2335,8 +2373,9 @@ function progressRelay(name, token, extra) {
 if (connect) {
   watchForExit();
   await server.connect(new StdioServerTransport());
-  // Start stdio before waiting for the browser so clients' startup timers keep working.
-  if (oauth) beginSignIn();
+  stdioReady = true;
+  // Without a connection yet: keep connecting, or start the sign-in (it opens the browser) while the client works.
+  if (!connected) startConnecting();
 }
 
 export { AGENT_ID, archiveCommit, baselineDest, boxRel, cleanRefusal, copyInto, depsPlan, dropIgnored, gitFileList, globMatcher, ignoredTopLevel, largestDirs, localTool, matchStartedBox, networkCode, networkFailure, onlyList, presence, pruneEntries, pull as pullTool, repoName, reviewWaitBudget, setBoxExecForTest, setBoxGetForTest, staleEntries, staleSyncWarning, startPresence, sync as syncTool, toolsHash, treeFileList, uncommittedPaths, unpackDirectory, watchForExit, workRel };

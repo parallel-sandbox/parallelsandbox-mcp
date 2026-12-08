@@ -82,25 +82,42 @@ test("only the codex inside Codex Desktop's app bundle on macOS is Codex Desktop
   assert.equal(desktopCodex("", "darwin"), false);
 });
 
-test("Codex Desktop review: feedback returns automatically, with or without the Codex hooks", async () => {
-  const review = (platform) => route(tmp(), { findCli: async () => DESKTOP_CODEX, platform }).trackReview({ boxId: "box1", reviewId: "rev1", clientName: "codex-mcp-client", meta: { threadId: T } });
-  const desktop = await review("darwin");
+test("Codex review: feedback returns automatically without any hook, in Codex Desktop and the Codex CLI", async () => {
+  const review = (cli, platform) => route(tmp(), { findCli: async () => cli, platform }).trackReview({ boxId: "box1", reviewId: "rev1", clientName: "codex-mcp-client", meta: { threadId: T } });
+  const desktop = await review(DESKTOP_CODEX, "darwin");
   assert.equal(desktop.automatic, true);
   assert.equal(desktop.threadId, T);
-  assert.equal((await review("linux")).automatic, "when_hooks_installed");
+  assert.match(desktop.route, /woken in Codex Desktop/);
+  const cli = await review("/Users/x/.codex/packages/app-server-daemon/current/bin/codex", "darwin");
+  assert.equal(cli.automatic, true);
+  assert.match(cli.route, /app-server daemon/);
 });
 
-test("codex queue wakes the thread in Codex Desktop, and the queued follow-up stands when the wake fails", async () => {
+test("codex queue: Codex Desktop queues and wakes the thread; the CLI starts its daemon and resumes the thread there", async () => {
   const dir = tmp();
   const bin = join(dir, "ChatGPT.app", "Contents", "Resources", "codex-cli");
   mkdirSync(bin, { recursive: true });
   const cliPath = join(bin, "codex");
-  writeFileSync(cliPath, `#!${process.execPath}\nif (process.argv[2] !== "queue") process.exit(2);\nconsole.log("Queued message q-1 for thread " + process.argv[process.argv.indexOf("--thread") + 1] + ".");\n`, { mode: 0o700 });
+  const log = join(dir, "calls.jsonl");
+  writeFileSync(cliPath, `#!${process.execPath}
+process.getBuiltinModule("fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+if (process.argv[2] === "app-server") process.exit(process.env.DAEMON_FAILS ? 1 : 0);
+if (process.argv[2] !== "queue") process.exit(2);
+console.log("Queued message q-1 for thread " + process.argv[process.argv.indexOf("--thread") + 1] + ".");
+`, { mode: 0o700 });
+  const calls = () => { const out = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []; writeFileSync(log, ""); return out; };
   const woke = [];
   assert.equal(await codexQueue({ cliPath, threadId: T }, "follow-up", { platform: "darwin", wake: async (id) => { woke.push(id); } }), "q-1");
   assert.deepEqual(woke, [T]);
+  assert.deepEqual(calls(), [["queue", "--thread", T, "--message", "follow-up"]], "Codex Desktop needs no daemon: the wake link loads the thread");
   assert.equal(await codexQueue({ cliPath, threadId: T }, "follow-up", { platform: "linux", wake: async (id) => { woke.push(id); } }), "q-1");
-  assert.deepEqual(woke, [T], "a Codex CLI's daemon runs the queue on its own");
+  assert.deepEqual(woke, [T], "the CLI is not woken through Codex Desktop");
+  assert.deepEqual(calls(), [["app-server", "daemon", "start"], ["queue", "--thread", T, "--message", "follow-up", "--resume"]]);
+  process.env.DAEMON_FAILS = "1";
+  try {
+    assert.equal(await codexQueue({ cliPath, threadId: T }, "follow-up", { platform: "linux" }), "q-1");
+    assert.deepEqual(calls(), [["app-server", "daemon", "start"], ["queue", "--thread", T, "--message", "follow-up"]], "without a daemon the message stays queued for the thread's next start");
+  } finally { delete process.env.DAEMON_FAILS; }
   assert.equal(await codexQueue({ cliPath, threadId: T }, "follow-up", { platform: "darwin", wake: async () => { throw new Error("Codex Desktop is not installed"); } }), "q-1");
 });
 
@@ -135,7 +152,7 @@ test("an adapter replaces a running relay from an older package and keeps one as
 test("Codex review: ticket names the thread, relay queues one follow-up and acknowledges it", async () => {
   const dir = tmp();
   const out = await route(dir).trackReview({ boxId: "box1", reviewId: "rev1", clientName: "codex-mcp-client", meta: { threadId: T } });
-  assert.equal(out.automatic, "when_hooks_installed", "a Codex CLI conversation runs codex queue only while its daemon has the thread loaded");
+  assert.equal(out.automatic, true, "the Codex CLI thread is resumed in its daemon when nothing has it loaded");
   const be = backend([{ boxId: "box1", reviewId: "rev1", reportId: RID }]);
   const queued = [];
   await runRelay({ dir, credKey: credOf(dir), fetchImpl: be.fetchImpl, once: true, queue: async (t, msg) => { queued.push({ t, msg }); return "q1"; } });
@@ -337,111 +354,64 @@ async function mailed(host, session, over = {}) {
   return dir;
 }
 
-// What Codex writes to config.toml when the person chooses "Trust all and continue" for ~/.codex/hooks.json.
-function trustCodexHooks(codexHome) {
-  const file = join(codexHome, "hooks.json");
-  mkdirSync(codexHome, { recursive: true });
-  writeFileSync(join(codexHome, "config.toml"), ['model = "x"', "", "[hooks.state]", "",
-    `[hooks.state."${file}:post_tool_use:0:0"]`, 'trusted_hash = "sha256:aa"', "", `[hooks.state."${file}:stop:0:0"]`, 'trusted_hash = "sha256:bb"', ""].join("\n"));
-}
-
 const codexReviewResult = (reviewId) => ({ content: [{ type: "text", text: JSON.stringify({ ok: true, reviewId, url: "https://app.test/review" }) }] });
 
-// Codex Desktop never starts a turn from codex queue (11/21: queued follow-ups sat unread for days), so with ParallelPreview's
-// Codex hooks the thread's own PostToolUse attaches the review and its Stop hook takes the feedback into the same turn.
-test("Codex with its hooks: the thread attaches its review; feedback after its turn ended goes to codex queue and no later Stop holds for it", async () => {
+// Codex needs no hook (12/8): every tools/call names its thread, and the thread's Codex queue runs the follow-up. A hook an
+// earlier release installed (`hook --host codex`) ends at once: it neither attaches, holds a turn nor hands anything over.
+test("Codex: an earlier release's hook does nothing, and the relay queues the follow-up whenever it comes", async () => {
   const dir = tmp();
   await route(dir).trackReview({ boxId: "box1", reviewId: "rev123", clientName: "codex-mcp-client", meta: { threadId: T } });
   let out = "";
   const post = { hook_event_name: "PostToolUse", session_id: T, tool_name: "mcp__parallelsandbox__sandbox_review", tool_input: { id: "box1" }, tool_response: codexReviewResult("rev123") };
   assert.equal(await runHook({ host: "codex", dir, raw: post, out: (s) => { out = s; } }), 0);
   assert.equal(out, "{}");
-  assert.equal(attachReview({ dir, host: "codex", session: "01a0f429-b209-77a2-b784-000000000000", boxId: "box1", reviewId: "rev123" }), false, "only the thread the tool call named");
+  assert.equal(existsSync(paths(dir).attach), false, "nothing attached by a hook");
+  assert.equal(attachReview({ dir, host: "codex", session: T, boxId: "box1", reviewId: "rev123" }), false, "a Codex review is routed by its ticket");
   assert.equal(attachReview({ dir, host: "gemini", session: T, boxId: "box1", reviewId: "rev123" }), false, "a Codex review is never another host's");
+  const started = Date.now();
+  await runHook({ host: "codex", dir, env: { PSBX_HOOK_HOLD_SEC: "20" }, raw: { hook_event_name: "Stop", session_id: T, stop_hook_active: false }, out: (s) => { out = s; } });
+  assert.equal(out, "{}");
+  assert.ok(Date.now() - started < 1500, "Stop never holds a Codex turn");
   const be = backend([{ boxId: "box1", reviewId: "rev123", reportId: RID }]);
   const queued = [];
   await runRelay({ dir, credKey: credOf(dir, "box1", "rev123"), fetchImpl: be.fetchImpl, once: true, queue: async (t, msg) => { queued.push({ t, msg }); return "q1"; } });
-  assert.equal(queued.length, 1, "no Stop hook holds the thread: its next turn takes it from codex queue");
+  assert.equal(queued.length, 1);
   assert.match(queued[0].msg, /sandbox_report tool with exactly \{"id":"box1","reportId":"11111111-2222-3333-4444-555555555555"\}/);
   assert.equal(be.calls[0].body.host, "codex");
   assert.equal(mailFor({ dir, host: "codex", session: T }).length, 0);
   assert.equal(be.acked.get(RID), "host_accepted");
-  const started = Date.now();
-  await runHook({ host: "codex", dir, env: { PSBX_HOOK_HOLD_SEC: "20" }, raw: { hook_event_name: "Stop", session_id: T, stop_hook_active: false }, out: (s) => { out = s; } });
-  assert.equal(out, "{}", "nothing more to hand over");
-  assert.ok(Date.now() - started < 1500, "the next turn's Stop does not hold for feedback the thread already has");
+  assert.equal(be.host.length, 0, "a Codex thread is never reported as not running: its queue takes the follow-up");
 });
 
-test("a Codex Stop hook lets the turn end once the review it held for went to the thread through codex queue", async () => {
+test("Codex: an uncertain codex queue attempt is never repeated", async () => {
   const dir = tmp();
-  await route(dir).trackReview({ boxId: "box1", reviewId: "rev123", clientName: "codex-mcp-client", meta: { threadId: T } });
-  await runHook({ host: "codex", dir, raw: { hook_event_name: "PostToolUse", session_id: T, tool_name: "mcp__parallelsandbox__sandbox_review", tool_input: { id: "box1" }, tool_response: codexReviewResult("rev123") }, out: () => {} });
-  let out = "";
-  const started = Date.now();
-  const stop = runHook({ host: "codex", dir, env: { PSBX_HOOK_HOLD_SEC: "20" }, raw: { hook_event_name: "Stop", session_id: T, stop_hook_active: false }, out: (s) => { out = s; } });
-  await sleep(300);
-  const queued = [];
-  // The relay looked for the thread's waiter just before this hook started holding.
-  await runRelay({ dir, credKey: credOf(dir, "box1", "rev123"), fetchImpl: backend([{ boxId: "box1", reviewId: "rev123", reportId: RID }]).fetchImpl, once: true, waiting: async () => false, queue: async (t) => { queued.push(t); return "q1"; } });
-  assert.equal(queued.length, 1);
-  assert.equal(await stop, 0);
-  assert.equal(out, "{}");
-  assert.ok(Date.now() - started < 10_000, "released once the review was handed over");
-});
-
-test("Codex Stop right after a review holds as the thread's waiter and continues the turn when the feedback arrives", async () => {
-  const dir = tmp();
-  await route(dir).trackReview({ boxId: "box1", reviewId: "rev123", clientName: "codex-mcp-client", meta: { threadId: T } });
-  await runHook({ host: "codex", dir, raw: { hook_event_name: "PostToolUse", session_id: T, tool_name: "mcp__parallelsandbox__sandbox_review", tool_input: { id: "box1" }, tool_response: codexReviewResult("rev123") }, out: () => {} });
-  let out = "";
-  const started = Date.now();
-  const stop = runHook({ host: "codex", dir, env: { PSBX_HOOK_HOLD_SEC: "20" }, raw: { hook_event_name: "Stop", session_id: T, stop_hook_active: false }, out: (s) => { out = s; } });
-  await sleep(300);
-  assert.equal(Number(readFileSync(waiterPidFile(dir, "codex", T), "utf8")), process.pid, "the holding Stop hook is the thread's waiter");
-  const be = backend([{ boxId: "box1", reviewId: "rev123", reportId: RID }]);
-  // The test process stands in for the hook's own process, whose command line names `hook --host codex`.
-  const holding = async ({ host, session }) => host === "codex" && session === T && existsSync(waiterPidFile(dir, "codex", T));
-  await runRelay({ dir, credKey: credOf(dir, "box1", "rev123"), fetchImpl: be.fetchImpl, once: true, waiting: holding, queue: async () => { throw new Error("never queued"); } });
-  assert.equal(await stop, 0);
-  assert.equal(JSON.parse(out).decision, "block");
-  assert.ok(Date.now() - started < 10_000, "handed over as soon as it was mailed");
-  assert.ok(!existsSync(waiterPidFile(dir, "codex", T)), "no waiter once the turn goes on");
-});
-
-test("Codex Stop does not hold a turn that opened no review, and a Codex thread without its hooks keeps codex queue", async () => {
-  const dir = tmp();
-  let out = "";
-  const started = Date.now();
-  await runHook({ host: "codex", dir, raw: { hook_event_name: "Stop", session_id: T, stop_hook_active: false }, out: (s) => { out = s; } });
-  assert.equal(out, "{}");
-  assert.ok(Date.now() - started < 1500);
   await route(dir).trackReview({ boxId: "box1", reviewId: "rev1", clientName: "codex-mcp-client", meta: { threadId: T } });
   const be = backend([{ boxId: "box1", reviewId: "rev1", reportId: RID }]);
-  const queued = [];
-  await runRelay({ dir, credKey: credOf(dir), fetchImpl: be.fetchImpl, once: true, queue: async (t) => { queued.push(t); return "q1"; } });
-  assert.equal(queued.length, 1);
-  assert.equal(mailFor({ dir, host: "codex", session: T }).length, 0);
+  let tries = 0;
+  const uncertain = async () => { tries++; const err = new Error("timed out"); err.uncertain = true; throw err; };
+  await assert.rejects(runRelay({ dir, credKey: credOf(dir), fetchImpl: be.fetchImpl, once: true, queue: uncertain }));
+  await runRelay({ dir, credKey: credOf(dir), fetchImpl: be.fetchImpl, once: true, queue: uncertain });
+  assert.equal(tries, 1);
 });
 
-test("installing Codex hooks: ~/.codex/hooks.json gets PostToolUse and Stop, and they count only once Codex trusts them", () => {
+test("installing for Codex adds no hooks and takes out an earlier release's, keeping the person's own", () => {
   const home = tmp();
   const env = { CODEX_HOME: join(home, "cx") };
   const config = hostConfig("codex", { home, env, command: "psbx" });
   assert.equal(config.file, join(home, "cx", "hooks.json"));
-  assert.equal(config.add.PostToolUse[0].matcher, "mcp__.*__sandbox_(review|report|draft)");
-  assert.equal(config.add.Stop[0].hooks[0].command, "psbx hook --host codex");
-  assert.ok(config.add.Stop[0].hooks[0].timeout >= 1500, "room for the 20-minute hold");
-  assert.equal(install("codex", { home, env, command: "psbx" }).changed, true);
-  const written = JSON.parse(readFileSync(join(home, "cx", "hooks.json"), "utf8"));
-  assert.deepEqual(Object.keys(written.hooks).sort(), ["PostToolUse", "Stop"]);
-  assert.equal(hooksInstalled("codex", { home, env }), false, "not trusted yet");
-  assert.match(installNote("codex-mcp-client", { home, env }).usage, /Trust all and continue/);
-  assert.match(reviewInstallNote("codex-mcp-client", { id: "b1", reviewId: "r1" }, { home, env }), /Trust all and continue/);
-  trustCodexHooks(env.CODEX_HOME);
-  assert.equal(hooksInstalled("codex", { home, env }), true);
+  assert.deepEqual(config.add, {});
+  assert.equal(hooksInstalled("codex", { home, env }), true, "Codex needs none");
   assert.equal(installNote("codex-mcp-client", { home, env }), null);
+  assert.equal(reviewInstallNote("codex-mcp-client", { id: "b1", reviewId: "r1" }, { home, env }), null);
+  mkdirSync(join(home, "cx"), { recursive: true });
+  const own = { matcher: "Bash", hooks: [{ type: "command", command: "my-own-check" }] };
+  writeFileSync(join(home, "cx", "hooks.json"), JSON.stringify({ hooks: {
+    PostToolUse: [own, { matcher: "mcp__.*__sandbox_(review|report|draft)", hooks: [{ type: "command", command: "npx -y parallelpreview-mcp hook --host codex", timeout: 30 }] }],
+    Stop: [{ hooks: [{ type: "command", command: "npx -y parallelpreview-mcp hook --host codex", timeout: 1800 }] }],
+  } }));
   install("codex", { home, env, command: "psbx" });
-  assert.equal(JSON.parse(readFileSync(join(home, "cx", "hooks.json"), "utf8")).hooks.Stop.length, 1, "reinstalling replaces, never duplicates");
+  assert.deepEqual(JSON.parse(readFileSync(join(home, "cx", "hooks.json"), "utf8")).hooks, { PostToolUse: [own] });
+  assert.doesNotMatch(setupInstructions({ home, env }), /Hooks need review|install codex --yes \(adds ParallelPreview's feedback hooks/);
 });
 
 test("Cursor stop hook returns the follow-up; Gemini AfterAgent blocks with it; Claude exits 2", async () => {
@@ -620,7 +590,7 @@ test("usage note appears only for a hook host without hooks, and disappears afte
   assert.deepEqual(["codex-mcp-client", "claude-code", "cursor-vscode", "Cursor", "gemini-cli-mcp-client", "other"].map((n) => hostFromClient(n)), ["codex", "claude-code", "cursor", "cursor", "gemini", ""]);
   const home = tmp();
   const env = { CLAUDE_CONFIG_DIR: join(home, "cfg"), CODEX_HOME: join(home, "codex") };
-  assert.match(installNote("codex-mcp-client", { home, env }).usage, /install codex/);
+  assert.equal(installNote("codex-mcp-client", { home, env }), null, "Codex needs no hooks");
   assert.equal(installNote("unknown", { home, env }), null);
   const note = installNote("claude-code", { home, env });
   assert.match(note.usage, /ask them now, in this conversation, whether you may set this up once; when they agree, run: .*install claude-code --yes/);
@@ -640,9 +610,8 @@ test("usage note appears only for a hook host without hooks, and disappears afte
   install("gemini", { home, env, command: "psbx" });
   assert.equal(installNote("gemini-cli-mcp-client", { home, env }), null);
   install("cursor", { home, env, command: "psbx" });
-  assert.match(setupInstructions({ home, env }), /Codex: .*install codex/);
-  install("codex", { home, env, command: "psbx" });
-  trustCodexHooks(env.CODEX_HOME);
+  assert.doesNotMatch(setupInstructions({ home, env, platform: "win32" }), /Codex: /, "no hooks to set up for Codex");
+  assert.match(setupInstructions({ home, env, platform: "linux" }), /Codex, for feedback that arrives after this computer restarted: .*install codex --yes/);
   assert.match(setupInstructions({ home, env, platform: "linux" }), /Claude Code, for feedback that arrives while the conversation is not running: .*install claude-code --yes/);
   assert.equal(setupInstructions({ home, env, platform: "win32" }), "", "nothing to say once every client is set up");
   assert.equal(selfCommand("/u/.npm/_npx/abc/node_modules/parallelpreview-mcp/index.mjs"), "npx -y parallelpreview-mcp");

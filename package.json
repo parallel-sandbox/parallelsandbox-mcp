@@ -1,26 +1,24 @@
 {
   "name": "parallelpreview-mcp",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "mcpName": "com.parallelpreview/parallelpreview",
   "description": "ParallelPreview puts the versions your AI hands over in one row on the web, nothing to install: open one, use it like a real user, talk and circle what's wrong, and the AI makes the next one. That's how you iterate fast on your user experience. Versions from tasks your AI runs at once all land there, and you can pass one waiting for you to someone else to try.",
   "type": "module",
   "bin": {
     "parallelpreview-mcp": "index.mjs",
-    "parallelpreview-codex-hook": "codex-host-hook.mjs",
     "parallelpreview-agent": "feedback-agent.mjs"
   },
   "files": [
     "index.mjs",
+    "tools.json",
     "oauth.mjs",
     "claude-channel.mjs",
-    "codex-host.mjs",
     "feedback-relay.mjs",
     "feedback-hook.mjs",
     "feedback-hook-settings.mjs",
     "feedback-install.mjs",
     "feedback-resume.mjs",
     "feedback-service.mjs",
-    "codex-host-hook.mjs",
     "feedback-agent.mjs",
     "session-host.mjs",
     "session-bridge.mjs",

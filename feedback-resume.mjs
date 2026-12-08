@@ -1,12 +1,10 @@
 // Continuing a conversation that is not running when the person's feedback arrives.
 //
-// The relay hands feedback to a running conversation through its hook (Claude Code's waiter, Codex's Stop hook or
-// codex queue). When nothing of that conversation runs any more (the terminal or the Claude app was closed, Claude
-// Desktop stopped an idle session, the session was archived), the relay continues that same session with the client's
-// own resume command, under the person's own sign-in of that client:
-//   Claude Code  claude -p --resume <session id>, in the session's folder, with its configuration directory and
-//                permission mode
-//   Codex        codex exec resume <thread id>, in the thread's folder, with its CODEX_HOME
+// The relay hands feedback to a running Claude Code conversation through its hook's waiter. When nothing of that
+// conversation runs any more (the terminal or the Claude app was closed, Claude Desktop stopped an idle session), the
+// relay continues that same session with Claude Code's own resume command, under the person's own sign-in:
+//   claude -p --resume <session id>, in the session's folder, with its configuration directory and permission mode.
+// (Codex needs none of this: its follow-up goes into the thread's own Codex queue, feedback-relay.mjs codexQueue.)
 // The hook records what that takes (resumeInfo) each time it runs. A session whose transcript is gone was deleted: its
 // feedback stays in the App. The person agrees to this once, when `parallelpreview-mcp install` sets up the background
 // service; without that consent (run/resume.json) the relay only reports the conversation as not running.
@@ -14,7 +12,7 @@
 // there (nothing hands it over again), and a later attempt for Claude Code resumes at the entry before it
 // (--resume-session-at), which drops the failed turn, message included, before the follow-up is sent again.
 import { spawn, execFile } from "node:child_process";
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { MCP_SERVER_NAMES, orNull, paths, privateDir, readJson, sessionKey, writeJson } from "./feedback-relay.mjs";
@@ -22,7 +20,7 @@ import { hookSets } from "./feedback-hook-settings.mjs";
 
 const run = promisify(execFile);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const RESUME_HOSTS = Object.freeze(["claude-code", "codex"]);
+export const RESUME_HOSTS = Object.freeze(["claude-code"]);
 // A session whose transcript changed this recently may still be in a turn of its own.
 export const QUIET_MS = 30_000;
 // The tools a continued turn needs without a prompt nobody is there to answer: everything ParallelPreview does in the
@@ -79,16 +77,6 @@ export function claudeResumeInfo({ raw, cliSession, env = process.env, cli = "",
   };
 }
 
-export function codexResumeInfo({ raw, env = process.env }) {
-  const prefix = toolPrefix(raw.tool_name);
-  return {
-    cwd: typeof raw.cwd === "string" && isAbsolute(raw.cwd) ? raw.cwd : undefined,
-    transcript: typeof raw.transcript_path === "string" && isAbsolute(raw.transcript_path) ? raw.transcript_path : undefined,
-    server: prefix ? prefix.slice("mcp__".length, -2) : undefined,
-    codexHome: env.CODEX_HOME || undefined, path: env.PATH || undefined,
-  };
-}
-
 // Every process's command line, for telling whether something of a session still runs.
 export async function processList() {
   if (process.platform === "win32") return [];
@@ -99,27 +87,23 @@ export async function processList() {
 // A hook from a release before RESUME_AWARE_VERSION in the settings a continued turn loads would wait for the next
 // follow-up inside that turn instead of ending it (feedback-hook-settings.mjs).
 export function earlierHooks(info, { home } = {}) {
-  const env = info.host === "codex" ? { CODEX_HOME: info.codexHome || undefined } : { CLAUDE_CONFIG_DIR: info.configDir || undefined };
+  const env = { CLAUDE_CONFIG_DIR: info.configDir || undefined };
   return hookSets(info.host, { env, ...(home ? { home } : {}), cwd: info.cwd || info.seenCwd || "", sources: info.settingSources || "" }).find((s) => s.earlier && s.source !== "plugin") || null;
 }
 
 // Why a session cannot be continued now, or "" when it can. `deleted` means it never will be.
 export async function resumeBlocker(info, { list = processList, now = Date.now(), quietMs = QUIET_MS, home } = {}) {
   if (!info) return "unknown";
-  const id = info.host === "codex" ? info.session : info.cliSession;
+  const id = info.cliSession;
   if (!UUID.test(id || "")) return "unknown";
   const cwd = info.cwd || info.seenCwd;
   if (!cwd || !existsSync(cwd)) return "no_folder";
-  if (info.host === "claude-code") {
-    if (!info.transcript || !existsSync(info.transcript)) return "deleted";
-    if (now - statSync(info.transcript).mtimeMs < quietMs) return "busy";
-  }
+  if (!info.transcript || !existsSync(info.transcript)) return "deleted";
+  if (now - statSync(info.transcript).mtimeMs < quietMs) return "busy";
   if (earlierHooks(info, { home })) return "earlier_hooks";
   const procs = await list();
   // The Claude app starts a session's CLI with --resume=<id>; a terminal resumes it with --resume <id>.
   if (procs.some((p) => p.pid !== process.pid && p.command.includes(id))) return "running";
-  // codex queue reaches a thread loaded in a running Codex; one that is not continued by exec would be continued twice.
-  if (info.host === "codex" && procs.some((p) => p.pid !== process.pid && /(^|\/)codex(\s|$)/.test(p.command.split(/\s+/)[0] || ""))) return "codex_running";
   return "";
 }
 
@@ -151,23 +135,6 @@ export function claudeInvocation(info, text, { dir, env = process.env, replace }
   };
 }
 
-// Codex runs MCP tools that need approval only after someone approves them; exec has nobody to ask, so the tools of
-// the ParallelPreview server this thread used are approved for this one run.
-function codexServers(info) {
-  if (info.server) return [info.server];
-  const config = orNull(() => readFileSync(join(info.codexHome || join(process.env.HOME || "", ".codex"), "config.toml"), "utf8")) || "";
-  return MCP_SERVER_NAMES.filter((n) => config.includes(`[mcp_servers.${n}]`) || config.includes(`[mcp_servers."${n}"]`));
-}
-
-export function codexInvocation(info, text, { cli = "codex", dir, env = process.env } = {}) {
-  const approvals = codexServers(info).flatMap((s) => RESUME_TOOLS.flatMap((t) => ["-c", `mcp_servers.${s}.tools.${t}.approval_mode="approve"`]));
-  return {
-    command: cli, args: ["exec", "--json", "--skip-git-repo-check", "-C", info.cwd, ...approvals, "resume", info.session, "-"], cwd: info.cwd,
-    env: cleanEnv(env, { ...(info.path ? { PATH: info.path } : {}), ...(info.codexHome ? { CODEX_HOME: info.codexHome } : {}), ...(dir ? { PSBX_FEEDBACK_DIR: dir } : {}), PSBX_RESUMED_TURN: "1" }),
-    stdin: text,
-  };
-}
-
 // Starts the continued turn on its own (it outlives the relay) and calls back with its exit code.
 export function startResume(inv, { dir, host, session, onExit = () => {} }) {
   privateDir(paths(dir).run);
@@ -183,7 +150,7 @@ export function startResume(inv, { dir, host, session, onExit = () => {} }) {
   } finally { closeSync(out); }
 }
 
-export const resumeCommandName = (host, info) => (host === "codex" ? `codex exec resume ${info.session}` : `${basename(info.cli || "claude")} --resume ${info.cliSession}`);
+export const resumeCommandName = (host, info) => `${basename(info.cli || "claude")} --resume ${info.cliSession}`;
 
 // A failed continued turn whose follow-up must not come back as a second message: Claude Code refused to drop it
 // because the conversation went on after it (the person wrote to it).
@@ -192,9 +159,8 @@ export function dropRefused(dir, host, session) {
   try { const log = readFileSync(resumeLogFile(dir, host, session), "utf8"); return log.slice(-65536).includes(DROP_REFUSED); } catch { return false; }
 }
 
-// The follow-up's message in a conversation's transcript, the last one when a retried turn left several: for Claude
-// Code { uuid, parentUuid } of that user entry (parentUuid null when nothing came before it), for a Codex rollout {};
-// null when it is not there. Only a message that
+// The follow-up's message in a Claude Code transcript, the last one when a retried turn left several: { uuid, parentUuid }
+// of that user entry (parentUuid null when nothing came before it); null when it is not there. Only a message that
 // is the follow-up itself counts, not a tool result or a reply that quotes it.
 const textOf = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.map((c) => (typeof c?.text === "string" ? c.text : "")).join("") : "");
 export function followUpEntry(transcript, { reportId }) {
@@ -208,24 +174,6 @@ export function followUpEntry(transcript, { reportId }) {
     if (e.type === "user" && e.message?.role === "user" && isFollowUp(textOf(e.message.content))) {
       return typeof e.uuid === "string" ? { uuid: e.uuid, parentUuid: typeof e.parentUuid === "string" ? e.parentUuid : null } : {};
     }
-    const p = e.payload;
-    if ((e.type === "response_item" && p?.type === "message" && p.role === "user" && isFollowUp(textOf(p.content)))
-      || (e.type === "event_msg" && p?.type === "user_message" && isFollowUp(String(p.message || "")))) return {};
   }
   return null;
-}
-
-// A Codex thread's rollout: where its hook said, or under CODEX_HOME/sessions/<y>/<m>/<d>/rollout-…-<thread id>.jsonl.
-export function codexRollout(info, { home = process.env.HOME || "" } = {}) {
-  if (info.transcript && existsSync(info.transcript)) return info.transcript;
-  const root = join(info.codexHome || join(home, ".codex"), "sessions");
-  const walk = (dir, depth) => {
-    for (const name of (orNull(() => readdirSync(dir)) || []).sort().reverse()) {
-      const path = join(dir, name);
-      if (depth < 3) { const found = walk(path, depth + 1); if (found) return found; }
-      else if (name.endsWith(`${info.session}.jsonl`)) return path;
-    }
-    return "";
-  };
-  return walk(root, 0);
 }

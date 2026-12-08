@@ -1,9 +1,11 @@
 // One-step setup of a client on this computer, with the person's consent:
 // `parallelpreview-mcp install <claude-code|codex|cursor|gemini> [--yes] [--no-service]` adds what is missing of
 //   - the ParallelPreview MCP server in the client's settings,
-//   - ParallelPreview's feedback hooks in the client's user settings (the Claude Code plugin brings its own, hooks/),
-//   - for Claude Code and Codex, the background service that continues a conversation that is not running when its
-//     feedback arrives (feedback-service.mjs, feedback-resume.mjs).
+//   - ParallelPreview's feedback hooks in the client's user settings (the Claude Code plugin brings its own, hooks/);
+//     Codex needs none, and the ones earlier releases put in ~/.codex/hooks.json are taken out,
+//   - for Claude Code and Codex, the background service that keeps returning feedback after the computer restarts,
+//     and for Claude Code continues a conversation that is not running when its feedback arrives (feedback-service.mjs,
+//     feedback-resume.mjs).
 // Idempotent; keeps other settings and a backup of each file it changes. `uninstall <client|service>` takes it back.
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -14,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { MCP_SERVER_NAMES } from "./feedback-relay.mjs";
 import { RESUME_HOSTS } from "./feedback-resume.mjs";
-import { installService, serviceInstalled, serviceUnit, uninstallService } from "./feedback-service.mjs";
+import { installService, SERVICE_HOSTS, serviceInstalled, serviceUnit, uninstallService } from "./feedback-service.mjs";
 import { claudePlugin, hookSets, isOurHook, settingsFile } from "./feedback-hook-settings.mjs";
 
 export { claudePlugin };
@@ -36,10 +38,13 @@ export function hostFromClient(name = "") {
   return "";
 }
 
+// The clients whose feedback needs hooks. Codex names the conversation in every tool call, so it needs none.
+export const HOOK_HOSTS_NEEDED = Object.freeze(["claude-code", "cursor", "gemini"]);
+
 // Are this host's feedback hooks set up: one current set (the plugin's, or the one in its user settings) and none
-// from an earlier release?
+// from an earlier release? Always for Codex.
 export function hooksInstalled(host, opts = {}) {
-  return hooksCurrent(host, opts) && (host !== "codex" || codexHooksTrusted(opts));
+  return !HOOK_HOSTS_NEEDED.includes(host) || hooksCurrent(host, opts);
 }
 
 const readJsonFile = (file) => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } };
@@ -48,24 +53,10 @@ const readJsonFile = (file) => { try { return JSON.parse(readFileSync(file, "utf
 // with the plugin bringing them, the user settings hold none of ours.
 function hooksCurrent(host, opts = {}) {
   const user = hookSets(host, opts).find((s) => s.source === "user");
-  if (host === "claude-code" && claudePlugin(opts)?.hooks) return !user;
+  if ((host === "claude-code" && claudePlugin(opts)?.hooks) || host === "codex") return !user;
   if (!user || user.earlier) return false;
   const add = hostConfig(host, opts)?.add || {};
   return Object.entries(add).every(([event, entries]) => entries.every((e) => (user.events[event] || []).some((u) => (u.matcher || "") === (e.matcher || ""))));
-}
-
-// Codex runs a hook only after the person trusted it; config.toml keeps that per hook as
-// [hooks.state."<hooks.json>:<event>:<group>:<hook>"] with a trusted_hash.
-export function codexHooksTrusted({ home = homedir(), env = process.env } = {}) {
-  const codexHome = env.CODEX_HOME || join(home, ".codex");
-  const file = join(codexHome, "hooks.json");
-  try {
-    const config = readFileSync(join(codexHome, "config.toml"), "utf8");
-    return ["stop", "post_tool_use"].every((event) => {
-      const at = config.indexOf(`[hooks.state."${file}:${event}:`);
-      return at >= 0 && /^\s*trusted_hash\s*=/m.test(config.slice(at, config.indexOf("\n[", at + 1) >>> 0));
-    });
-  } catch { return false; }
 }
 
 export function hostConfig(host, { command = DEFAULT_COMMAND, home = homedir(), env = process.env } = {}) {
@@ -91,15 +82,10 @@ export function hostConfig(host, { command = DEFAULT_COMMAND, home = homedir(), 
       AfterAgent: [{ hooks: [{ type: "command", command: hook("gemini"), timeout: 1_800_000 }] }],
     },
   };
-  // Codex (Desktop, CLI, IDE) runs ~/.codex/hooks.json once the person trusts it ("Hooks need review"); the Stop hook
-  // holds up to PSBX_HOOK_HOLD_SEC (20 minutes) after a review, so its timeout leaves room for that.
-  if (host === "codex") return {
-    file: settingsFile("codex", { home, env }),
-    add: {
-      PostToolUse: [{ matcher: "mcp__.*__sandbox_(review|report|draft)", hooks: [{ type: "command", command: hook("codex"), timeout: 30 }] }],
-      Stop: [{ hooks: [{ type: "command", command: hook("codex"), timeout: 1800, statusMessage: "ParallelPreview: checking for App feedback" }] }],
-    },
-  };
+  // Codex needs no hook (feedback-relay.mjs): installing takes out the ones releases up to 0.9.2 put in
+  // ~/.codex/hooks.json. Codex runs a hook only once the person trusted its exact content, so those hooks stopped
+  // silently whenever a release changed them; nothing about Codex feedback depends on a hook any more.
+  if (host === "codex") return { file: settingsFile("codex", { home, env }), add: {} };
   return null;
 }
 
@@ -190,10 +176,13 @@ export function install(host, opts = {}) {
 
 // ---------- one-step setup ----------
 const NAMES = { "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor", gemini: "Gemini CLI" };
-const RESUME_COMMAND = { "claude-code": "claude --resume <its session id>", codex: "codex exec resume <its thread id>" };
+// What the background service does for each client.
+const SERVICE_PURPOSE = {
+  "claude-code": "when you send feedback and the conversation that asked for it is not running (its app or terminal is closed), it continues that conversation with claude --resume <its session id>, in its own folder, under your own Claude Code sign-in and with that conversation's permissions. A deleted conversation is not continued; its feedback stays in the App.",
+  codex: "it keeps handing feedback you send to the Codex conversation that asked for it after this computer restarts, also while no Codex runs: the feedback goes into that conversation's own Codex queue and Codex runs it there.",
+};
 const HOOK_PURPOSE = {
   "claude-code": "after ParallelPreview's review, report and draft tools, and when a conversation starts",
-  codex: "after ParallelPreview's review, report and draft tools, and when a turn ends",
   cursor: "after MCP tools, and when a turn ends",
   gemini: "after ParallelPreview's review and draft tools, and when a turn ends",
 };
@@ -201,6 +190,8 @@ const HOOK_PURPOSE = {
 // The hooks step: the current set once, earlier sets replaced.
 function hooksStep(host, config, plugin, opts) {
   const done = hooksCurrent(host, opts), user = hookSets(host, opts).find((s) => s.source === "user");
+  if (host === "codex") return { step: "hooks", done, text: done ? "Feedback hooks: Codex needs none (each tool call names its conversation)"
+    : `Feedback hooks: Codex needs none (each tool call names its conversation); the ParallelPreview hooks an earlier release put in ${config.file} are taken out` };
   if (plugin?.hooks) return { step: "hooks", done, text: done ? "Feedback hooks: already brought by the ParallelPreview plugin"
     : `Feedback hooks: the ParallelPreview plugin brings them; the ParallelPreview hooks in ${config.file} are taken out, so only one set waits for feedback` };
   const replacing = user?.earlier ? ", replacing the ones an earlier ParallelPreview release put there" : "";
@@ -212,12 +203,12 @@ export function setupPlan(host, { service = true, ...opts } = {}) {
   const config = hostConfig(host, opts);
   if (!config) return null;
   const registered = mcpRegistered(host, opts), plugin = host === "claude-code" ? claudePlugin(opts) : null;
-  const unit = RESUME_HOSTS.includes(host) && service ? serviceUnit(opts) : null;
+  const unit = SERVICE_HOSTS.includes(host) && service ? serviceUnit(opts) : null;
   return [
     { step: "mcp", done: !!registered, text: registered ? `MCP server: already set up (${registered === "plugin" ? "ParallelPreview plugin" : registered})`
       : `MCP server "parallelpreview" in ${host === "claude-code" ? "Claude Code's user settings (claude mcp add --scope user)" : mcpFile(host, opts)}` },
     hooksStep(host, config, plugin, opts),
-    ...(unit ? [{ step: "service", done: serviceInstalled(opts), text: `Background service (${unit.kind}: ${unit.file}), always running on this computer: when you send feedback and the conversation that asked for it is not running (its app or terminal is closed, or it was archived), it continues that conversation with ${RESUME_COMMAND[host]}, in its own folder, under your own ${NAMES[host]} sign-in and with that conversation's permissions. A deleted conversation is not continued; its feedback stays in the App.` }] : []),
+    ...(unit ? [{ step: "service", done: serviceInstalled(opts), text: `Background service (${unit.kind}: ${unit.file}), always running on this computer: ${SERVICE_PURPOSE[host]}` }] : []),
   ];
 }
 
@@ -266,8 +257,7 @@ export async function installMain(argv = process.argv.slice(2), { interactive = 
     if (d.failed) print(`MCP server not added (${d.error}). Add it with: ${d.command}`);
     else print(`Done: ${d.step}${d.file ? ` (${d.file})` : ""}`);
   }
-  if (host === "codex" && result.done.some((d) => d.step === "hooks")) print("Codex shows \"Hooks need review\" when it next starts a conversation: choose \"Trust all and continue\" once. Codex runs the hooks only after that.");
-  if (host === "gemini" || host === "codex") print(`${NAMES[host]} picks up the new settings from its next start.`);
+  if (host === "gemini" || (host === "codex" && result.done.some((d) => d.step === "mcp"))) print(`${NAMES[host]} picks up the new settings from its next start.`);
   return 0;
 }
 
@@ -281,7 +271,7 @@ async function uninstallMain(host, opts, print) {
     writeFileKeepingBackup(config.file, JSON.stringify({ ...current, hooks }, null, 2) + "\n");
     print(`Removed ParallelPreview's hooks from ${config.file}.`);
   }
-  if (RESUME_HOSTS.includes(host)) { const r = await uninstallService(opts); if (r.removed) print(`Removed the background service (${r.file}).`); }
+  if (SERVICE_HOSTS.includes(host)) { const r = await uninstallService(opts); if (r.removed) print(`Removed the background service (${r.file}).`); }
   print(`The MCP server stays in ${NAMES[host]}'s settings; remove it there if you no longer use ParallelPreview.`);
   return 0;
 }
@@ -289,7 +279,7 @@ async function uninstallMain(host, opts, print) {
 // What `install <host>` adds, in the words the AI uses to ask the person.
 const SETUP_WHAT = {
   "claude-code": "adds ParallelPreview's feedback hooks to Claude Code's user settings and a small background service (launchd on macOS, a systemd user unit on Linux) that continues a conversation with claude --resume when the person sends feedback while it is not running",
-  codex: "adds ParallelPreview's feedback hooks to ~/.codex/hooks.json and a small background service (launchd on macOS, a systemd user unit on Linux) that continues a thread with codex exec resume when the person sends feedback while no Codex has it open",
+  codex: "adds a small background service (launchd on macOS, a systemd user unit on Linux) that keeps returning App feedback to the Codex conversation that asked for it after the computer restarts, and takes out ParallelPreview hooks an earlier release put in ~/.codex/hooks.json",
   cursor: "adds ParallelPreview's feedback hooks to ~/.cursor/hooks.json",
   gemini: "adds ParallelPreview's feedback hooks to ~/.gemini/settings.json",
 };
@@ -299,10 +289,6 @@ export function installNote(clientName, opts = {}) {
   const host = hostFromClient(clientName);
   if (!host || hooksInstalled(host, opts)) return null;
   const command = `${DEFAULT_COMMAND} install ${host} --yes`;
-  if (host === "codex" && hooksCurrent(host, opts)) return {
-    host, installed: true, trusted: false, command,
-    usage: "ParallelPreview setup step for this conversation (not done yet): ParallelPreview's Codex hooks are installed but Codex has not been told to trust them, so App feedback does not return to this conversation. Ask the person to trust them once: Codex shows \"Hooks need review\" when it starts a conversation (or /hooks in Codex CLI); they choose \"Trust all and continue\".",
-  };
   return {
     host, installed: false, command,
     usage: `ParallelPreview setup step for this conversation (not done yet): App feedback returns to this conversation only after ParallelPreview is set up for ${NAMES[host]} on this computer. It ${SETUP_WHAT[host]}. Changing their settings needs their consent, so ask them now, in this conversation, whether you may set this up once; when they agree, run: ${command}\nIt keeps a backup of every file it changes, can be run again safely, and \`${DEFAULT_COMMAND} uninstall ${host}\` takes it back.`,
@@ -322,19 +308,18 @@ export function reviewInstallNote(clientName, { id, reviewId }, opts = {}) {
     return `${note.usage}\nFeedback on this design version does not return to this conversation automatically, even after the install, and sandbox_review cannot re-register it: when the person says they sent it, read it with sandbox_report. ${after} return here on their own.`;
   }
   if (note.host === "gemini") return `${note.usage}\nGemini CLI loads hooks when it starts, so feedback for this review is not routed automatically in this run: sandbox_status or sandbox_review for box ${id} hands a submitted report to you. Reviews requested after Gemini CLI restarts return automatically.`;
-  if (note.host === "codex") return `${note.usage}\nCodex loads hooks when a conversation starts and asks the person once to trust them ("Hooks need review": "Trust all and continue"), so feedback for this review is not routed automatically in this conversation: sandbox_status or sandbox_review for box ${id} hands a submitted report to you. Reviews requested in Codex conversations started after that return automatically.`;
   return `${note.usage}\nOnce the person agrees and it is installed, call sandbox_review with ${JSON.stringify({ id, reviewId, waitSec: 0 })} once so this review's feedback returns here. Until then, read submitted reports with sandbox_report.`;
 }
 
 // Server instructions (system prompt level) for clients not fully set up on this machine.
 export function setupInstructions(opts = {}) {
-  const missing = ["claude-code", "cursor", "gemini", "codex"].filter((h) => !hooksInstalled(h, opts));
-  const noService = !serviceInstalled(opts) && serviceUnit(opts) ? RESUME_HOSTS.filter((h) => !missing.includes(h)) : [];
+  const missing = HOOK_HOSTS_NEEDED.filter((h) => !hooksInstalled(h, opts));
+  const noService = !serviceInstalled(opts) && serviceUnit(opts) ? SERVICE_HOSTS.filter((h) => !missing.includes(h)) : [];
   if (!missing.length && !noService.length) return "";
   return [
     "App feedback setup: feedback the person submits in the ParallelPreview App returns to the conversation that requested the review. Each client is set up once per computer with one command; it changes the person's settings, so it runs only with their consent (ask them in this conversation, then run it):",
     ...missing.map((h) => `- ${NAMES[h]}: ${DEFAULT_COMMAND} install ${h} --yes (${SETUP_WHAT[h]})`),
-    ...noService.map((h) => `- ${NAMES[h]}, for feedback that arrives while the conversation is not running: ${DEFAULT_COMMAND} install ${h} --yes (adds the background service that continues it with ${RESUME_COMMAND[h]})`),
-    "Each command keeps a backup of every file it changes and can be run again safely. Claude Code and Cursor apply the hooks to the running conversation; Gemini CLI from its next start; Codex from its next conversation, after the person trusts them once (\"Hooks need review\": \"Trust all and continue\").",
+    ...noService.map((h) => `- ${NAMES[h]}, for feedback that arrives ${h === "codex" ? "after this computer restarted" : "while the conversation is not running"}: ${DEFAULT_COMMAND} install ${h} --yes (${SETUP_WHAT[h]})`),
+    "Each command keeps a backup of every file it changes and can be run again safely. Claude Code and Cursor apply the hooks to the running conversation; Gemini CLI from its next start. Codex needs no hooks: its App feedback returns to the conversation without setup.",
   ].join("\n");
 }

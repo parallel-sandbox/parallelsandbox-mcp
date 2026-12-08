@@ -409,7 +409,8 @@ test("stdio integration exposes the native ready tool before OAuth without leaki
   const listed = await request(2, "tools/list", {});
   assert.ok(listed.result.tools.some((tool) => tool.name === readyName));
   assert.ok(listed.result.tools.some((tool) => tool.name === "parallelsandbox_connect"));
-  assert.ok(!listed.result.tools.some((tool) => tool.name === "sandbox_review"));
+  // Every tool is listed before sign-in (tools.json); calling one returns the sign-in link.
+  assert.ok(listed.result.tools.some((tool) => tool.name === "sandbox_review"));
   await until(() => notices.some((notice) => notice.method === "notifications/claude/channel"));
   const nonce = notices.find((notice) => notice.params?.meta?.kind === "activation").params.meta.nonce;
   assert.ok(!JSON.stringify(initialize).includes(nonce));

@@ -13,7 +13,7 @@ import { after as afterAllFeedback } from "node:test";
 const feedbackDir = mkdtempFeedback(join(tmpdir(), "psbx-adapter-feedback-"));
 afterAllFeedback(() => rmFeedback(feedbackDir, { recursive: true, force: true }));
 
-async function adapterFixture(host, env = {}, toolData = {ok: true, reviewId: "unit-review", outcome: "timed_out"}) {
+async function adapterFixture(host, env = {}, toolData = {ok: true, reviewId: "unit-review", outcome: "timed_out"}, clientName = "unit-client") {
   const requests = [];
   const api = createServer(async (req, res) => {
     let raw = "";
@@ -41,7 +41,7 @@ async function adapterFixture(host, env = {}, toolData = {ok: true, reviewId: "u
   const child = spawn(process.execPath, ["index.mjs"], {
     cwd: dirname(fileURLToPath(import.meta.url)),
     env: {...process.env, PARALLELSANDBOX_API_KEY: "unit-key", PARALLELSANDBOX_MCP_URL: `${base}/mcp`, PARALLELSANDBOX_API_URL: base,
-      PSBX_ADAPTER_NO_CONNECT: "", PSBX_FEEDBACK_HOST: host || "", PSBX_CODEX_HOST_SOCKET: "", PSBX_FEEDBACK_DIR: feedbackDir, ...env},
+      PSBX_ADAPTER_NO_CONNECT: "", PSBX_FEEDBACK_HOST: host || "", PSBX_FEEDBACK_DIR: feedbackDir, ...env},
     stdio: ["pipe", "pipe", "pipe"],
   });
   const replies = new Map();
@@ -76,7 +76,7 @@ async function adapterFixture(host, env = {}, toolData = {ok: true, reviewId: "u
     await new Promise(resolve => api.close(resolve));
   };
   try {
-    const initialized = await call("initialize", {protocolVersion: "2025-03-26", capabilities: {}, clientInfo: {name: "unit-client", version: "1"}});
+    const initialized = await call("initialize", {protocolVersion: "2025-03-26", capabilities: {}, clientInfo: {name: clientName, version: "1"}});
     child.stdin.write(JSON.stringify({jsonrpc: "2.0", method: "notifications/initialized"}) + "\n");
     return {initialized, call, close, requests, notifications};
   } catch (err) { await close(); throw err; }
@@ -105,21 +105,23 @@ test("declaring Claude channel support does not register a route before the nati
   } finally { await f.close(); }
 });
 
-test("Codex review carries an adapter binding token only in private MCP metadata", async () => {
-  const parent = join(tmpdir(), "cubelv-e2e");
-  await mkdir(parent, {recursive: true});
-  const stateDir = await mkdtemp(join(parent, "feedback-adapter-"));
-  const f = await adapterFixture("codex", {PSBX_CODEX_CLI: "/unit/codex", PSBX_CODEX_HOST_SOCKET: "/unit/socket", PSBX_CODEX_FEEDBACK_DIR: stateDir});
+// Codex names its thread in every tools/call (_meta.threadId and x-codex-turn-metadata.thread_id, Codex Desktop
+// 26.1201, 12/8): the adapter ties the review to that thread itself, with no hook, and says feedback comes back here.
+const THREAD = "01a2560b-022f-7e70-89ca-37d84a2bc143";
+const codexMeta = {threadId: THREAD, "x-codex-turn-metadata": {thread_id: THREAD, client_type: "desktop_app"}};
+
+test("a Codex review is tied to the thread its tool call names, without any hook", async () => {
+  const f = await adapterFixture("", {PSBX_CODEX_CLI: "/unit/codex"}, undefined, "codex-mcp-client");
   try {
-    const result = await f.call("tools/call", {name: "sandbox_review", arguments: {id: "unit-box", what: "fixture"}});
-    const token = result._meta?.psbxCodexFeedback?.token;
-    assert.match(token, /^[a-f0-9]{48}$/);
-    assert.equal(JSON.stringify(result.content).includes(token), false);
-    const files = await readdir(stateDir);
-    const ticket = JSON.parse(await readFile(join(stateDir, files.find(name => name.endsWith(".ticket.json"))), "utf8"));
-    assert.equal(ticket.token, token);
-    assert.equal(f.requests.some(r => r.url.startsWith("/v1/feedback-consumers")), false);
-  } finally { await f.close(); await rm(stateDir, {recursive: true, force: true}); }
+    const result = await f.call("tools/call", {name: "sandbox_review", arguments: {id: "codex-box", what: "fixture"}, _meta: codexMeta});
+    const text = result.content.map(c => c.text).join("\n");
+    assert.match(text, /returns to this same conversation as a follow-up message/);
+    assert.doesNotMatch(text, /hooks|Trust all/i);
+    const dir = join(feedbackDir, "tickets");
+    const tickets = await Promise.all((await readdir(dir)).filter(n => n.endsWith(".json")).map(async n => JSON.parse(await readFile(join(dir, n), "utf8"))));
+    const ticket = tickets.find(t => t.boxId === "codex-box");
+    assert.deepEqual(ticket.codex, {threadId: THREAD, cliPath: "/unit/codex", codexHome: process.env.CODEX_HOME || ""});
+  } finally { await f.close(); }
 });
 
 // 設計的一版不屬於箱子：工具沒給箱子 id 也要寫票，交件才需要箱子。
@@ -137,24 +139,4 @@ test("a design version drawn without a box id gets its feedback ticket", async (
     assert.ok(ticket);
     assert.equal(Object.hasOwn(ticket, "boxId"), false);
   } finally { await f.close(); }
-});
-
-test("a Codex design version without a box id carries its binding token; a review card without one does not", async () => {
-  const parent = join(tmpdir(), "cubelv-e2e");
-  await mkdir(parent, {recursive: true});
-  const stateDir = await mkdtemp(join(parent, "feedback-adapter-design-"));
-  const env = {PSBX_CODEX_CLI: "/unit/codex", PSBX_CODEX_HOST_SOCKET: "/unit/socket", PSBX_CODEX_FEEDBACK_DIR: stateDir};
-  const f = await adapterFixture("codex", env, design);
-  try {
-    const result = await f.call("tools/call", {name: "sandbox_draft", arguments: {topic: "fixture", boards: []}});
-    const token = result._meta?.psbxCodexFeedback?.token;
-    assert.match(token, /^[a-f0-9]{48}$/);
-    const ticket = JSON.parse(await readFile(join(stateDir, (await readdir(stateDir)).find(name => name.endsWith(".ticket.json"))), "utf8"));
-    assert.deepEqual([ticket.reviewId, ticket.token, Object.hasOwn(ticket, "boxId")], ["dsn_unit", token, false]);
-  } finally { await f.close(); }
-  const card = await adapterFixture("codex", env);
-  try {
-    const result = await card.call("tools/call", {name: "sandbox_review", arguments: {what: "fixture"}});
-    assert.equal(result._meta?.psbxCodexFeedback, undefined);
-  } finally { await card.close(); await rm(stateDir, {recursive: true, force: true}); }
 });

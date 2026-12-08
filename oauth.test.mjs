@@ -217,26 +217,49 @@ async function until(check, timeout = 5_000) {
   for (;;) { const value = await check(); if (value) return value; if (Date.now() > deadline) throw new Error("Test timed out"); await delay(50); }
 }
 
-test("stdio starts before sign-in, exposes a link, then announces the real tools", async () => {
+// Codex reads the tool list once, when the conversation starts (12/8: a conversation started before sign-in finished had
+// only parallelsandbox_connect all day). Every tool is listed from the start; a call before sign-in hands out the link,
+// and after sign-in the same client, without listing again, calls the tools.
+const catalogueNames = JSON.parse(readFileSync(new URL("./tools.json", import.meta.url), "utf8")).tools.map((t) => t.name);
+
+test("before sign-in every tool is listed and a call returns the sign-in link; after sign-in the same client uses them", async () => {
   const f = await fixture();
   let client;
   try {
     const started = Date.now();
     client = await adapter(f);
-    assert.ok(Date.now() - started < 3_000);
+    assert.ok(Date.now() - started < 3_000, "no saved sign-in: nothing to wait for");
+    assert.match(client.getInstructions(), /not signed in on this computer yet/);
     let changed = false;
     client.setNotificationHandler(ToolListChangedNotificationSchema, () => { changed = true; });
-    assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ["parallelsandbox_connect"]);
+    const before = (await client.listTools()).tools.map((t) => t.name);
+    assert.ok(["sandbox_start", "sandbox_review", "sandbox_report", "sandbox_sync"].every((n) => before.includes(n)), before.join(" "));
+    assert.deepEqual(before, [...catalogueNames, "parallelsandbox_connect"]);
     const url = await until(() => f.session.status());
+    const early = await client.callTool({ name: "sandbox_list", arguments: {} });
+    assert.equal(early.isError, true);
+    assert.ok(early.content[0].text.includes(url), early.content[0].text);
+    assert.match(early.content[0].text, /call sandbox_list again/);
     const pending = await client.callTool({ name: "parallelsandbox_connect", arguments: {} });
     assert.ok(pending.content[0].text.includes(url));
     await fetch(url);
+    assert.equal((await client.callTool({ name: "sandbox_list", arguments: {} })).content[0].text, "boxes listed", "the tool listed before sign-in works without listing again");
     await until(() => changed);
     assert.ok((await client.listTools()).tools.some((t) => t.name === "sandbox_list"));
-    assert.equal((await client.callTool({ name: "sandbox_list", arguments: {} })).content[0].text, "boxes listed");
     f.reject();
     assert.equal((await client.callTool({ name: "sandbox_list", arguments: {} })).content[0].text, "boxes listed");
     assert.equal(f.rotates, 1);
+  } finally { await client?.close(); await f.close(); }
+});
+
+test("with a saved sign-in the adapter connects before it answers, and lists and describes the live connection", async () => {
+  const f = await fixture();
+  let client;
+  try {
+    await f.session.ensureLogin();
+    client = await adapter(f);
+    assert.match(client.getInstructions(), /^Give boxes a goal\.\n/, "the live instructions, then the setup this computer still needs");
+    assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ["sandbox_list", "parallelsandbox_connect"]);
   } finally { await client?.close(); await f.close(); }
 });
 
@@ -269,7 +292,7 @@ test("a rejected saved refresh opens sign-in while stdio stays available", async
     client = await adapter(f);
     const url = await until(() => f.session.status());
     assert.equal(f.rotates, 1);
-    assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ["parallelsandbox_connect"]);
+    assert.deepEqual((await client.listTools()).tools.map((t) => t.name), [...catalogueNames, "parallelsandbox_connect"]);
     await fetch(url);
     await until(async () => (await client.listTools()).tools.some((t) => t.name === "sandbox_list"));
     assert.equal((await client.callTool({ name: "sandbox_list", arguments: {} })).content[0].text, "boxes listed");

@@ -12,11 +12,19 @@ stdio adapter for the ParallelPreview MCP server. It exposes the same tools as `
 locally: an agent can upload its working directory into a box without committing, and write files from the box back to
 its machine. It opens the browser to sign in and allow the connection. No API key is needed.
 
+It lists every tool from the start, also before the person signed in: a client that reads the tool list once when it
+starts (Codex) then has them all, and the conversation in which the person signs in can use them right away. A call
+made before sign-in returns the sign-in link. With a saved sign-in (or `PARALLELSANDBOX_API_KEY`) the adapter connects
+before it answers the client, for at most 8 seconds (`PSBX_ADAPTER_CONNECT_WAIT_MS`), and keeps connecting in the
+background when that takes longer; the server instructions say which of these states it is in. The list it gives
+before it is connected is the one this release ships (`tools.json`); once connected, a live list that differs is
+announced with `notifications/tools/list_changed`.
+
 ## Use
 
 One command sets up a client on this computer: the MCP server, the hooks that bring App feedback back to the
-conversation that asked for it, and for Claude Code and Codex the background service that continues that conversation
-when it is not running. It lists what it will add and asks before changing anything:
+conversation that asked for it (Codex needs none), and for Claude Code and Codex the background service that keeps
+returning feedback while no client runs and after a restart. It lists what it will add and asks before changing anything:
 
 ```bash
 npx -y parallelpreview-mcp install claude-code   # or: codex, cursor, gemini
@@ -77,12 +85,11 @@ claude mcp add --transport http parallelpreview https://mcp.parallelpreview.com/
 | `PARALLELSANDBOX_API_URL` | `https://api.parallelpreview.com` | REST base used by `sandbox_sync` |
 | `PSBX_TOOL_TIMEOUT_SEC` | `60` | The MCP host’s configured absolute tool deadline in seconds; used to declare a safe review wait (default 25 seconds, maximum 1800) |
 | `PSBX_ADAPTER_SILENCE_MS` | `75000` | How long a call's connection may stay silent before the adapter gives up on it (see Timeouts) |
-| `PSBX_FEEDBACK_HOST` | unset | Development feedback bridge: `claude-code` or `codex`; ordinary MCP connections remain unchanged |
-| `PSBX_CODEX_CLI` | host `codex` process | Absolute `codex` executable used for `codex queue` feedback delivery (and for an explicitly paired App Server) |
+| `PSBX_ADAPTER_CONNECT_WAIT_MS` | `8000` | How long the adapter, with a saved sign-in or an API key, waits for its connection before answering the client |
+| `PSBX_FEEDBACK_HOST` | unset | Development feedback bridge: `claude-code` (Claude Channel); ordinary MCP connections remain unchanged |
+| `PSBX_CODEX_CLI` | host `codex` process | Absolute `codex` executable used for `codex queue` feedback delivery |
 | `PSBX_FEEDBACK_DIR` | `~/.cache/parallelsandbox/feedback` | Feedback tickets, mailboxes and relay state |
 | `PSBX_HOOK_HOLD_SEC` | `1200` | How long Cursor's and Gemini CLI's end-of-turn hook waits right after a review is requested |
-| `PSBX_CODEX_HOST_SOCKET` | unset | Absolute path to that existing App Server's private control socket; Desktop IPC is unsupported |
-| `PSBX_CODEX_FEEDBACK_DIR` | `~/.cache/parallelsandbox/codex-feedback` | Private binding tickets shared by the Codex hook and adapter |
 
 When using a dev endpoint, set both `PARALLELSANDBOX_MCP_URL` and `PARALLELSANDBOX_API_URL` to its dev addresses.
 
@@ -198,8 +205,7 @@ runtime credentials must be available: `ANTHROPIC_API_KEY`, `CODEX_API_KEY`/`OPE
 recovery and the permission profile.
 
 Registration happens when the original session is started with this runner. The older experimental Claude Channel
-and paired Codex App Server bridges remain separate opt-in integrations; they are not the delivery mechanism of the
-registered native runner.
+bridge remains a separate opt-in integration; it is not the delivery mechanism of the registered native runner.
 
 ### Feedback back to the original conversation (Codex, Claude Code, Cursor, Gemini CLI)
 
@@ -214,12 +220,13 @@ receipt read. Each host only differs in how the follow-up enters the conversatio
 | Host | Set up | While the conversation runs | When it is not running |
 |---|---|---|---|
 | Claude Code (CLI, desktop app) | `install claude-code`, or the plugin (MCP server and hooks) | A background `asyncRewake` hook wakes the idle session; a busy session reads it after its current tool call. Rewinding a conversation in the Claude app starts it again under a new session id; the hook keeps feedback under the app's own name for the conversation (`CLAUDE_CODE_HOST_SESSION_ID`), so it still arrives. `claude -p "<prompt>"` runs the hook in the foreground, so there the call that opens a review waits for the report. | The background service runs `claude -p --resume <session id>` in the session's folder, with the person's own Claude Code sign-in, configuration directory and the session's permission mode, plus ParallelPreview's report, review, draft and status tools. |
-| Codex (Desktop, CLI, IDE) | `install codex`, then trust the hooks once ("Hooks need review": "Trust all and continue") | `PostToolUse` attaches the review to the thread its tool call named; the `Stop` hook holds the end of the turn and returns the follow-up as `decision: "block"`, which Codex runs in the same turn. When the feedback arrives after that turn ended, the relay uses `codex queue --thread`: a Codex CLI or app-server daemon with the thread loaded runs it at once. | In Codex Desktop on macOS the relay queues it and opens the thread's wake link (`codex://threads/wake/<thread id>`), so Codex Desktop runs it as the thread's next turn. With no Codex running, the background service runs `codex exec resume <thread id>` in the thread's folder with the person's own Codex sign-in, approving ParallelPreview's report, review, draft and status tools for that run. |
+| Codex (Desktop, CLI, IDE) | Nothing: no hooks. `install codex` adds the background service, for feedback that arrives after a restart. | Every tool call names its thread (`_meta.threadId`), so the adapter itself ties the review to that thread. Whenever the feedback comes, the relay puts the follow-up into the thread's own Codex queue (`codex queue --thread`), and Codex runs it as the thread's next turn, after a turn that is running. Codex Desktop runs it whether or not the conversation is on screen; the Codex CLI's app-server daemon keeps its threads after the terminal closes and runs it there. | A thread no Codex has loaded is loaded so that it runs: Codex Desktop through the thread's wake link (`codex://threads/wake/<thread id>`, which also starts Codex Desktop when it is closed); the Codex CLI by starting its app-server daemon (`codex app-server daemon start`) and resuming the thread there (`codex queue --resume`). The turn runs with the thread's own model, folder and permissions. |
 | Cursor | `install cursor` | `afterMCPExecution` attaches the review; the `stop` hook returns it as `followup_message`. Not yet verified end to end with a real Cursor agent. | Delivered when that conversation's next turn ends. |
 | Gemini CLI | `install gemini` | `AfterTool` attaches the review; the `AfterAgent` hook returns it with `decision: "block"`. | Delivered when that conversation's next turn ends. |
 
 `install <client>` adds what is missing of: the MCP server in the client's settings (Claude Code through its own
-`claude mcp add --scope user`), the hooks in the client's user settings (Claude Code honours `CLAUDE_CONFIG_DIR`), and
+`claude mcp add --scope user`), the hooks in the client's user settings (Claude Code honours `CLAUDE_CONFIG_DIR`; for
+Codex it takes out the hooks releases up to 0.9.2 put in `~/.codex/hooks.json`), and
 for Claude Code and Codex the background service, a launchd agent (`~/Library/LaunchAgents/com.parallelpreview.feedback.plist`)
 on macOS or a systemd user unit (`parallelpreview-feedback.service`) on Linux that runs `parallelpreview-mcp service`. It
 prints each step and changes nothing until the person agrees (`--yes` when an AI runs it after asking them;
@@ -236,7 +243,8 @@ Code's hooks by default; the Claude Code hook acts only inside the Claude Code s
 (`CLAUDE_CODE_SESSION_ID`), so it never blocks or misroutes a Cursor conversation.
 
 The background service keeps a relay running for every account signed in with OAuth that has a review open on the
-computer, also while no AI client runs and after a restart. There is one per feedback directory: a `PSBX_FEEDBACK_DIR`
+computer, also while no AI client runs and after a restart; a Codex thread gets its feedback through its Codex queue as
+above. There is one per feedback directory: a `PSBX_FEEDBACK_DIR`
 other than the default gets its own service name, and `PARALLELSANDBOX_AUTH_DIR` goes with it. A conversation counts as not running when no hook of it
 is waiting, no process has its session open (the Claude app starts a session's CLI with `--resume=<id>`), and its
 transcript has not changed for 30 seconds. The relay then continues it once, in its folder, with its permission mode
@@ -247,8 +255,7 @@ not running. A continued turn that fails (for example, nobody is signed in to Cl
 again after 1, 5 and 30 minutes, and the follow-up is in the conversation once either way. When the failed turn had
 already written it, it stays there: opening the conversation does not bring it again, and the next try resumes at the
 message before it (`--resume-session-at`), taking the failed turn's place; once the person wrote to the conversation
-after it, it stays as it is. Otherwise it waits for the next try or the conversation's next start. A Codex thread whose
-`codex exec resume` failed after the message reached it is not queued again. Without the service, feedback that arrives
+after it, it stays as it is. Otherwise it waits for the next try or the conversation's next start. Without the service, feedback that arrives
 while a Claude Code conversation is not running is handed over when the person next sends that conversation a message.
 
 One set of these hooks waits for a conversation's feedback. Hooks an earlier release wrote (`parallelsandbox-mcp`, or

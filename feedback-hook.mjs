@@ -1,4 +1,4 @@
-// Host hook for App feedback (see feedback-relay.mjs). One script, four hosts:
+// Host hook for App feedback (see feedback-relay.mjs). One script, three hosts:
 //   claude-code  PostToolUse / SessionStart with asyncRewake: waits in the background and
 //                wakes the idle conversation by exiting 2 with the follow-up on stderr.
 //                `claude -p "<prompt>"` runs the same hook in the foreground instead: the tool
@@ -7,12 +7,13 @@
 //                not change (see desktopConversation).
 //   cursor       afterMCPExecution attaches the review; stop returns {followup_message}.
 //   gemini       AfterTool attaches the review; AfterAgent returns {decision:"block", reason}.
-//   codex        PostToolUse attaches the review to its thread (session_id is the thread id); Stop returns
-//                {decision:"block", reason}, which Codex hands to the same turn as the next prompt. Codex Desktop
-//                does not start a turn from codex queue on its own, so this hook is how feedback reaches it.
-// Cursor, Gemini and Codex have no idle wake: their end-of-turn hook holds for a bounded time right
+// Codex needs no hook: each tool call names its thread, and the relay hands feedback to that thread's Codex queue
+// whenever it comes, which runs it as the thread's next turn (feedback-relay.mjs, codexQueue). Releases up to 0.9.2
+// installed Codex hooks that run `hook --host codex`; that ends at once and does nothing, so a set still configured
+// neither holds a turn nor hands a follow-up over a second time (`install codex` removes it).
+// Cursor and Gemini have no idle wake: their end-of-turn hook holds for a bounded time right
 // after a review was requested, and otherwise hands over waiting feedback at the next turn end.
-// Claude Code and Codex hooks also record how their conversation is continued once it is not running
+// Claude Code hooks also record how their conversation is continued once it is not running
 // (feedback-resume.mjs). A turn the relay continued that way (PSBX_RESUMED_TURN) attaches its reviews and waits for
 // nothing: it ends, and the relay continues the conversation again when the next feedback comes.
 // When Claude Code runs more than one set of these hooks (the plugin's next to a copy in the settings, or one from an
@@ -21,7 +22,7 @@ import { execFile } from "node:child_process";
 import { appendFileSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
-import { claudeResumeInfo, codexResumeInfo, recordResumeInfo } from "./feedback-resume.mjs";
+import { claudeResumeInfo, recordResumeInfo } from "./feedback-resume.mjs";
 import { hookSets, waitingSet } from "./feedback-hook-settings.mjs";
 import { alive, attachReview, attachSiblings, parentOf, defaultFeedbackDir, dirWatch, isDesignVersion, mailFor, orNull, paths, privateDir, readJson, sessionExpectsFeedback, sessionKey, takeMail, ticketKey, waiterPidFile, waiterRunning } from "./feedback-relay.mjs";
 
@@ -99,7 +100,7 @@ export const hostGone = (ancestors) => ancestors.length > 0 && (process.ppid !==
 // A waiter polls every second for as long as its conversation lives, so it looks at the attach files and its mailbox
 // again only when their directories changed: reading every attach file each second, 22 waiters on a Mac took 38% of a
 // core (11/6).
-async function waitForMail({ dir, host, session, also = [], until, by, ancestors = [], holdWhile }) {
+async function waitForMail({ dir, host, session, also = [], until, by, ancestors = [] }) {
   const p = paths(dir), sessions = [session, ...also];
   const reviewsChanged = dirWatch([p.attach, p.tickets]), mailChanged = dirWatch(sessions.map((s) => join(p.mail, sessionKey(host, s))));
   for (;;) {
@@ -109,8 +110,6 @@ async function waitForMail({ dir, host, session, also = [], until, by, ancestors
     if (mailChanged()) for (const entry of sessions.flatMap((s) => mailFor({ dir, host, session: s }))) {
       if (takeMail(entry, by)) { markDelivered(dir, entry.mail); return entry.mail; }
     }
-    // A Codex Stop hook lets its turn end once every review it held for was handed to the thread through codex queue.
-    if (reviews && holdWhile && !holdWhile()) return null;
     if (Date.now() >= until) return null;
     await sleep(Math.min(1000, until - Date.now()));
   }
@@ -211,6 +210,7 @@ export async function readHookInput(stream = process.stdin) {
 }
 
 export async function runHook({ host, raw, source = "", dir = defaultFeedbackDir(), env = process.env, sets = (cwd, sources) => hookSets("claude-code", { env, cwd, sources }), settingSources = claudeSettingSources, foreground = hostRunsHookInForeground, conversation = desktopConversation, out = (s) => process.stdout.write(s), err = (s) => process.stderr.write(s), log = (line) => hookLog(dir, line) }) {
+  if (host === "codex") { out("{}"); return 0; } // An earlier release's Codex hook (see the top of this file).
   if (host === "claude-code" && !isClaudeCodeHook(raw, env)) return 0;
   const input = hookInput(host, raw);
   if (typeof input.session !== "string" || !input.session) return 0;
@@ -225,13 +225,13 @@ export async function runHook({ host, raw, source = "", dir = defaultFeedbackDir
 
   // Only a conversation that expects feedback is ever continued, so only its hook records how.
   const sources = host === "claude-code" ? await settingSources({ env }) : "";
-  if ((host === "claude-code" || host === "codex") && [input.session, cliSession].some((session) => sessionExpectsFeedback({ dir, host, session }))) {
+  if (host === "claude-code" && [input.session, cliSession].some((session) => sessionExpectsFeedback({ dir, host, session }))) {
     try {
-      const info = host === "codex" ? codexResumeInfo({ raw, env }) : claudeResumeInfo({ raw, cliSession, env, cli: await claudeCli({ env }), settingSources: sources });
+      const info = claudeResumeInfo({ raw, cliSession, env, cli: await claudeCli({ env }), settingSources: sources });
       recordResumeInfo(dir, host, input.session, info);
     } catch (e) { log(`${host} could not record how to continue session ${input.session}: ${e?.message || e}`); }
   }
-  if (env.PSBX_RESUMED_TURN === "1") { if (host !== "claude-code") out("{}"); return 0; }
+  if (env.PSBX_RESUMED_TURN === "1") return 0;
 
   if (host === "claude-code") {
     // One background waiter per conversation; the next one starts at the next review/report call.
@@ -259,21 +259,14 @@ export async function runHook({ host, raw, source = "", dir = defaultFeedbackDir
     } finally { if (Number(orNull(() => readFileSync(lock, "utf8"))) === process.pid) orNull(() => unlinkSync(lock)); }
   }
 
-  const endOfTurn = (host === "cursor" && event === "stop") || (host === "gemini" && event === "AfterAgent") || (host === "codex" && event === "Stop");
+  const endOfTurn = (host === "cursor" && event === "stop") || (host === "gemini" && event === "AfterAgent");
   if (!endOfTurn) { out("{}"); return 0; }
   if (host === "cursor" && input.status && input.status !== "completed") { out("{}"); return 0; }
   const hold = shouldHold({ dir, host, session: input.session, holdMs });
-  // The relay reports a Codex thread whose turn ended without this hook holding as not running, so the App can tell the
-  // person to send it a message; while holding, this hook is that thread's waiter.
-  const lock = host === "codex" && hold ? waiterPidFile(dir, host, input.session) : "";
-  if (lock) { privateDir(paths(dir).run); writeFileSync(lock, String(process.pid), { mode: 0o600 }); }
-  try {
-    const mail = await waitForMail({ dir, host, session: input.session, until: Date.now() + (hold ? holdMs : 0) + 1, by: `${host}:${process.pid}`, ancestors: hold ? await hostAncestors() : [],
-      holdWhile: lock ? () => shouldHold({ dir, host, session: input.session, holdMs }) : undefined });
-    if (!mail) { out("{}"); return 0; }
-    out(JSON.stringify(host === "cursor" ? { followup_message: mail.text } : { decision: "block", reason: mail.text }));
-    return 0;
-  } finally { if (lock && Number(orNull(() => readFileSync(lock, "utf8"))) === process.pid) orNull(() => unlinkSync(lock)); }
+  const mail = await waitForMail({ dir, host, session: input.session, until: Date.now() + (hold ? holdMs : 0) + 1, by: `${host}:${process.pid}`, ancestors: hold ? await hostAncestors() : [] });
+  if (!mail) { out("{}"); return 0; }
+  out(JSON.stringify(host === "cursor" ? { followup_message: mail.text } : { decision: "block", reason: mail.text }));
+  return 0;
 }
 
 export async function hookMain(argv = process.argv.slice(2)) {

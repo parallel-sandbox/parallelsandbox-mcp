@@ -1,0 +1,1538 @@
+{
+  "endpoint": "https://mcp.parallelpreview.com/mcp",
+  "instructions": "ParallelPreview is for developing a product and handing the person versions in one row on the web, where they use them, talk and circle what's wrong, and their feedback returns to the AI conversation that made them as the next instruction, with each piece of work built and checked in its own environment; computing unrelated to developing a product is not what it is for. A piece of work is one feature, one fix or one part of a bigger job; several conversations can each run their own at the same time, each in its own environment, without sharing or queuing. That environment is a box: sandbox_start opens it with a goal, why the work exists and what done looks like, which the person sees on its card in their app and sandbox_status returns; the version is built, run and tested there before the person gets it. A piece of work ends with sandbox_review when there is a version for the person to use (a web page they open on their own device, or a phone or desktop app on the box's screen), or with sandbox_stop when there is nothing for them to use, such as work checked by its tests alone. A box left running without either shows in the person's app as \"AI stopped\" until they decide what happens to it. sandbox_status shows what a box is for (goal), what was already done in it (steps[]) and whether the conversation that last used it is still at it (agent: working, away, left or idle, with thisConversation when that is the caller). Before a new or changed screen is built, sandbox_draft shows the person a screen draft to circle; it needs no box. The draft appears in this conversation and on the design's page in the person's app, as a picture drawn on the server, where the person can circle and comment; that feedback comes back to this conversation, and sandbox_draft with the same topic draws the next version. A design stays under Ready for you in the person's app until they report on its latest version, it is final (tapped final in the app, marked with sandbox_design_final, or marked by sandbox_review), it is deleted (in the app or with sandbox_design_delete), or three days pass without a new version. sandbox_waiting returns everything under Ready for you, with its count, in the app's order: versions handed over, takeovers the AI asked for and designs not final, from every conversation of the account. Clearing one is the same action as in the app: sandbox_stop for a box, sandbox_design_final (decided) or sandbox_design_delete (not wanted) for a design. The order of work for new or changed work is a screen draft, then building in a box and handing over with sandbox_review; feedback on a version handed over with sandbox_review goes to the next version of that build, handed over the same way, and back to a draft only when the person asks for one. The person learns that a version or a draft waits for them only from the reply in this conversation: sandbox_review and sandbox_draft return tellThePerson, that message with its link, to pass on in the person's language. Whoever the person passes a waiting version's link to opens it without an account, uses it, and can talk and circle too. Notes and reports the person sends from the app arrive as fromHuman in tool results, or through sandbox_report by reportId. In a client that shows the feedback card, the card posts a message in this conversation when the person presses Ask AI to fix, the button they use to ask for the next version. A remote HTTP connection cannot read or write files on the person's computer; only the local stdio adapter (parallelpreview-mcp) moves local files, with sandbox_sync and sandbox_pull. Over HTTP a box gets code from a repository it can reach (git clone in sandbox_exec), and files leave it through sandbox_get. sandbox_feedback sends an optional, task-specific report to the ParallelPreview team when the person has authorized it; it is not needed to stop or hand over a box, and it carries no secrets, unrelated personal data or conversation transcripts.",
+  "tools": [
+    {
+      "name": "logs_errors",
+      "description": "List a project's error-level logs and events, with stacks resolved through uploaded source maps (stackResolved).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "boxId": {
+            "description": "Only errors sent from this box",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "nextCursor from the previous page",
+            "type": "string"
+          },
+          "limit": {
+            "default": 200,
+            "description": "Rows per page, max 1000",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "number"
+          },
+          "project": {
+            "description": "Project id (prj_...) or project name",
+            "type": "string"
+          },
+          "since": {
+            "default": "1h",
+            "description": "Start of the window: relative (15m, 2h, 3d, 1w), RFC3339, or unix time. Default 1h",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ]
+      },
+      "annotations": {
+        "title": "Read error logs",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "logs_search",
+      "description": "Search a project's logs and events (an event is a record with a name; its fields are in extra). Records come from web pages, mobile and desktop apps, and servers. Returns rows oldest first with a nextCursor for paging. name, user, session and device match exactly and combine with query, boxId and since; when combined with a plain-text query a page can hold fewer rows than limit while nextCursor is set, so keep paging.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "boxId": {
+            "description": "Only logs sent from this box",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "nextCursor from the previous page",
+            "type": "string"
+          },
+          "device": {
+            "description": "Only records from this device",
+            "type": "string"
+          },
+          "limit": {
+            "default": 200,
+            "description": "Rows per page, max 1000",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "number"
+          },
+          "name": {
+            "description": "Only events with this name; \"*\" for every event (any record with a name)",
+            "type": "string"
+          },
+          "project": {
+            "description": "Project id (prj_...) or project name",
+            "type": "string"
+          },
+          "query": {
+            "description": "Text to match; plain text matches as a whole term. CloudWatch filter syntax is passed through when it starts with {, ?, -, \", % or [",
+            "type": "string"
+          },
+          "session": {
+            "description": "Only records from this session (one app launch or page load)",
+            "type": "string"
+          },
+          "since": {
+            "default": "1h",
+            "description": "Start of the window: relative (15m, 2h, 3d, 1w), RFC3339, or unix time. Default 1h",
+            "type": "string"
+          },
+          "user": {
+            "description": "Only records sent with this user id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ]
+      },
+      "annotations": {
+        "title": "Search client logs",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "logs_tail",
+      "description": "Stream a project's new logs and events by long-polling: the call returns as soon as new rows arrive or waitSec elapses. Pass the returned cursor to the next call to continue. name, user, session and device match exactly.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "boxId": {
+            "description": "Only logs sent from this box",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "cursor from the previous logs_tail result; omit to start from now",
+            "type": "string"
+          },
+          "device": {
+            "description": "Only records from this device",
+            "type": "string"
+          },
+          "name": {
+            "description": "Only events with this name; \"*\" for every event (any record with a name)",
+            "type": "string"
+          },
+          "project": {
+            "description": "Project id (prj_...) or project name",
+            "type": "string"
+          },
+          "session": {
+            "description": "Only records from this session (one app launch or page load)",
+            "type": "string"
+          },
+          "user": {
+            "description": "Only records sent with this user id",
+            "type": "string"
+          },
+          "waitSec": {
+            "default": 20,
+            "description": "Seconds to wait for new rows, max 25",
+            "maximum": 25,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "project"
+        ]
+      },
+      "annotations": {
+        "title": "Follow client logs",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_build",
+      "description": "Build the version faster: run a build step in a piece of work's environment and reuse its output, so the same inputs (dir contents, cmd, env, toolchain versions) restore the previous result instead of compiling again. Suited to npm ci, go build or next build, e.g. {dir: \"app\", cmd: \"npm ci\", out: [\"node_modules\"]}; reused=true means nothing compiled, cached=true means this run's output was saved for later boxes. For an install step alone (npm ci, pnpm install, yarn) whose out is only node_modules, the version field of the package.json and package-lock.json at the top of dir is left out of the fingerprint, so a version bump still reuses it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "dir": {
+            "type": "string",
+            "description": "Directory to build in, relative to /work: app for /work/app (an absolute /work/app works too)"
+          },
+          "cmd": {
+            "type": "string",
+            "description": "Run with bash inside dir"
+          },
+          "out": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Paths the build produces, relative to dir: [\"dist\"], [\"node_modules\"] or [\"bin/app\"] (an absolute path inside dir, /work/app/dist, works too); restored on a hit"
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Part of the fingerprint"
+          },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Paths relative to dir left out of the fingerprint, e.g. [\"src\"] for an install step that does not read your sources, so editing them does not force a reinstall"
+          },
+          "timeoutSec": {
+            "type": "integer"
+          },
+          "noCache": {
+            "type": "boolean",
+            "description": "Build anyway, replace the stored output"
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "One short sentence, in the human's language, saying what this build is for; the person watching sees it in their app instead of the raw command. It stays on the box's timeline for 7 days, shown to everyone who opens the box: if you will hand it to someone who reads another language, write it in theirs"
+          }
+        },
+        "required": [
+          "id",
+          "dir",
+          "cmd",
+          "out",
+          "note"
+        ]
+      },
+      "annotations": {
+        "title": "Build with reusable outputs",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "sandbox_design_delete",
+      "description": "Delete a design the person does not want, the same as Delete on the design's page in their app: every version, the feedback on it and its pictures. It leaves Ready for you and its link stops opening; it cannot be undone, and drawing the same topic again starts a new design from v1. Deleting is for not wanted; sandbox_design_final is for decided (the AI builds from it), which also leaves Ready for you but keeps the design on its page and can be undone. sandbox_waiting lists the designs waiting for the person with their designId.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "designId": {
+            "type": "string",
+            "description": "The design: the dsg_… designId from sandbox_draft or sandbox_waiting"
+          }
+        },
+        "required": [
+          "designId"
+        ]
+      },
+      "annotations": {
+        "title": "Delete a design",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_design_final",
+      "description": "Mark a screen draft final once the person agrees with it, or undo that. A design that is not final stays under Ready for you in the person's app until they report on its latest version or three days pass without a new version (the next version you draw puts it back); a final one leaves it and stays reachable by its link and on its box's page. It is for when the person agrees with the draft. Handing over a build does it by itself: sandbox_review marks the drafts of this conversation or of the same box final and shows them on that box's page. It is also how a design leaves Ready for you when the person asks to clear it (收掉) without saying they do not want it; sandbox_design_delete is for a design they do not want. The person can also do this with one tap on the design's page. Drawing a new version (the same topic again) puts the design back to not final by itself, until that version is marked final too.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "designId": {
+            "type": "string",
+            "description": "The design: the dsg_… designId from the result of sandbox_draft"
+          },
+          "final": {
+            "type": "boolean",
+            "default": true,
+            "description": "false puts it back to not final"
+          }
+        },
+        "required": [
+          "designId"
+        ]
+      },
+      "annotations": {
+        "title": "Mark a design final",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_device",
+      "description": "Lease a phone to build and check the version on, on separate hardware: an Android emulator, or an iPhone simulator on a Mac. attach blocks until it boots. It freezes with the box (an Android emulator keeps its memory and comes back when the box thaws); an iPhone simulator also shuts down after 10 unused minutes, keeping apps and data, and boots again (about 30 s) on the next psbx-ios call or when someone opens the box's screen. list does not wake the box: it shows frozen and failed devices (with the reason), whether each platform's device host is online with free slots, its OS versions and the phones' outgoing IP (not the box's); check it before building for a phone. The box's screen then IS the phone's screen: sandbox_shot, recordings and takeover all show it. Android also appears to adb in the box as a local device (drive the app with artemis-adb) and takes taps and typing during takeover; `psbx-webview <package>` forwards an app's WebView DevTools. When adb drops the box reconnects it, and a crashed or hung emulator restarts on its host with the same serial, apps and data (list shows offline or restarting; reconnect retries now). restart reboots a phone in place, keeping apps and data; an iPhone restart also applies `simctl ui` settings and clears stuck dialogs. iOS has no adb: the box gets psbx-ios (plus simctl and xcodebuild wrappers) that forward to the Mac (`psbx-ios help` lists what it does). Every psbx-ios verb runs in the Mac's copy of /work: `psbx-ios sync /work/app` puts it at work/app there, give paths relative to /work, and build products stay on the Mac. `printf '你好' | psbx-ios type` types any text, Chinese and emoji included; a person on the box's screen can tap and type on it too. To only compile, attach ios with buildOnly (no simulator slot). A Capacitor or React Native iOS build there needs `psbx-ios sync` of the ios/ folder AND the node_modules its Xcode project links to, at the same relative path. The Mac runs iOS simulators only: no macOS apps, no signing for App Store.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "attach",
+              "list",
+              "release",
+              "reconnect",
+              "restart"
+            ]
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "android",
+              "ios"
+            ],
+            "description": "attach only"
+          },
+          "osVersion": {
+            "type": "string",
+            "description": "attach only: Android API level (35) or version (15), or iOS version like 26.5; a version the device hosts lack is an error that names the one they have"
+          },
+          "model": {
+            "type": "string",
+            "description": "attach only: an Android profile (default pixel_9), or an iPhone or iPad simulator name like \"iPhone 17 Pro\". Without it an iPhone is the iPhone 17 Pro, or the newest iPhone Pro its iOS version runs (iPhone 16 Pro on 18.6); a model that version does not run is an error listing the ones it does"
+          },
+          "buildOnly": {
+            "type": "boolean",
+            "description": "attach with platform ios only: lease just a Mac user of the box's own to build on (psbx-ios sync and xcodebuild, e.g. -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'), with no simulator. It boots nothing and does not use or wait for a simulator slot; build slots are counted apart, and when all are busy attach waits up to 3 minutes for one. Use it to check that an iOS project compiles; installing, launching, screenshots and xcodebuild test need a simulator (attach without buildOnly). Billed like an iPhone simulator; released after 10 idle minutes, with the Mac copy and its build cache"
+          },
+          "deviceId": {
+            "type": "string",
+            "description": "release, reconnect and restart"
+          }
+        },
+        "required": [
+          "id",
+          "action"
+        ]
+      },
+      "annotations": {
+        "title": "Manage a sandbox phone",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_draft",
+      "description": "Show the person a screen draft to circle before you build a new or changed screen: up to 3 boards of up to 6 phones (2 per row; a desktop window takes a row), each one screen of HTML (see html) drawn in gray in a hand-drawn phone frame, with red and gray notes under it. Use it when the person asks for a draft, sketch or wireframe (草稿), or when a new or changed screen is about to be built, so they can judge layout and flow on their phone first (feedback from sandbox_review gets the next build, not a draft); in the app they can also step through the phones one at a time. Screens that stay are drawn as they look now, from the existing screens and their code. class=\"new\" marks what is new or different from the product as it is (drawn red), the rest stays gray; scribble unimportant text; unchanged: true on screens that stay. What changed since the previous version goes in note. Designs belong to the person's account and this conversation, not to a box: draw, revise and get feedback without starting one, and a design stays when a box stops. id is optional: pass the box of this piece of work to show the design on that box's page too (drawing never wakes it); leave it out and the design stands on its own. appUrl opens without signing in; anyone with it can send feedback, and feedback from anyone but the person says who sent it. The picture comes back in this result for this conversation, and the person sees the same version in their app on the design's page (appUrl), where they can circle, talk and write on it. Feedback returns here like review feedback (fromHuman, or sandbox_report with its reportId and no id); the same topic with a note on what changed draws the next version (v2, v3…). sandbox_design_final marks it final once they agree; sandbox_review does that by itself. Labels are drawn as written, so they read best in the person's language. ParallelPreview's order of work for new or changed work: sandbox_draft (screens) → build in the box → sandbox_review; work that touches no screen leaves the draft out.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Optional: the box of this piece of work, to show the design on that box's page too; designs do not need a box"
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Short name of this design, the same for every version (\"Box page redesign\"); a new topic starts again at v1"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "From v2 on: what this version changed, one sentence the person reads first"
+          },
+          "css": {
+            "type": "string",
+            "maxLength": 20000,
+            "description": "Optional CSS every screen of this draft gets before its own html: the app's shared look (bubbles, bars, list rows) written once"
+          },
+          "boards": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "description": "One picture each",
+            "items": {
+              "type": "object",
+              "required": [
+                "title",
+                "phones"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "description": "What this board shows (\"Outer list: switch between sandboxes and designs\")"
+                },
+                "phones": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 6,
+                  "description": "Two phones side by side per row, at most 3 rows; a desktop window takes a whole row",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "html"
+                    ],
+                    "properties": {
+                      "html": {
+                        "type": "string",
+                        "maxLength": 30000,
+                        "description": "The screen: HTML and <style>, without <html>, <head> or <body>. A phone screen is 390×878 CSS px (the frame draws the status bar and home bar), a desktop window 1280×736; position: fixed sits against the screen, so bottom bars, floating buttons and drawers over the page go where they really are. Write the real layout and leave colors alone (everything turns gray); class='new' on what is new or changed is drawn red with everything inside it. A still picture: no scripts or event handlers, nothing loaded from links (pictures only as data: URLs or <div class='img' data-caption='…'></div>). Styles several screens share go in css. Ready classes: muted (gray text), scribble (unimportant text as gray lines; style='--lines:3' for more), img, switch (add on), icons <i class='ic ic-NAME'></i> sized by font-size: search plus close more more-v back next down up arrow-left arrow-right arrow-up arrow-down menu sidebar settings sliders bell calendar mic send stop copy flag trash edit share heart star home user users chat comment bot image camera video clip file folder link external check check-circle x-circle filter sort refresh download upload lock eye clock history play pause sparkles wand bookmark pin tag globe chart bars grid list info alert help logout wallet cart map phone mail volume thumbs-up thumbs-down zap layers terminal code expand collapse gift trophy smile keyboard circle dot loader book box building briefcase target trend dollar key shield cloud database workflow moon sun. Example: <h2 style='margin:16px'>Orders</h2><div class='new' style='position:fixed;right:16px;bottom:16px;width:56px;height:56px;border-radius:50%;background:#333'></div>"
+                      },
+                      "desktop": {
+                        "type": "boolean",
+                        "description": "A desktop window (Mac, Windows, web) instead of a phone; it takes a whole row (2 of a board's 6 places, a phone takes 1)"
+                      },
+                      "title": {
+                        "type": "string",
+                        "maxLength": 60,
+                        "description": "With desktop: the window title"
+                      },
+                      "unchanged": {
+                        "type": "boolean",
+                        "description": "This screen stays as it is: drawn faint and stamped"
+                      },
+                      "notes": {
+                        "type": "array",
+                        "maxItems": 8,
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "text"
+                          ],
+                          "properties": {
+                            "text": {
+                              "type": "string",
+                              "maxLength": 150
+                            },
+                            "new": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "description": "Notes under the phone: red when new, gray when it stays"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "topic",
+          "boards"
+        ]
+      },
+      "annotations": {
+        "title": "Sketch screens",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "sandbox_environments",
+      "description": "List your environments (your own dev or staging), which a piece of work's box can join so the version under test runs against them. No tool creates or changes them: do that over REST with your token (POST /v1/environments, POST /v1/environments/{env}/connections, PUT /v1/environments/{env}/connections/{id}/endpoints, PUT /v1/environments/{env}/services/{name} with a .env body; https://parallelpreview.com/en/docs/environments/#set-it-up-over-rest). For each: the private host:port a box can reach through your connector and whether the connector is online (connectorOnline means at least one; connections[] shows each network's connector on its own, with rttMs, the round trip to it, and the addresses that go through it), the services whose settings a box gets as env files (keys, and notable: the connection, mode and permission settings to check first; deployedImage when imported from AWS ECS), activeBoxes (your live boxes started with it), and externalBaseUrl. Pass the name to sandbox_start as environment to run only the services you changed in the box against the rest of that environment. psbx-testdb up in the box gives tests a clean Postgres of their own, apart from the environment's database. An environment address may also be a public host: a box reaching it goes out through your connector, from your own network, which is how to check whether your services can reach an external site — a box's own egress is not theirs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "title": "List connected environments",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_exec",
+      "description": "Run a bash command where this piece of work's version is built and checked. Foreground returns stdout, stderr (the last 16 KB of each; when truncated, outputUrl has it all), exitCode and an execId; background returns a bgId and a log path. pkill -f and pgrep -f match any other job whose command line holds the pattern; sandbox_procs stops one background job by its bgId. Secret and setting values come back as ****. A foreground command's screen changes are recorded, with a screenshot at the end, and shown to the person beside that step (the recording for 7 days, the screenshot for 30); browser and app tests run headed on the display (DISPLAY=:99 is set) show up in that recording. Commands run as root, so Chromium and Electron need --no-sandbox; tests of programs that switch uid need user: \"tester\". Output is not a TTY, so test runners print CI formats (node --test prints TAP). The clock is UTC and browsers default to en-US: start Chromium with TZ=<zone> and --accept-lang=<lang> (Playwright: timezoneId, locale). A Chromium window is at least 500 px wide; on the portrait screen (390x844) use --force-device-scale-factor=0.78 --window-size=500,1082 --window-position=0,0 to fill it (only for you; hand over a tab recording). For a page narrower than that, add --remote-debugging-port=9222 and call sandbox_shot target tab with width: the box keeps that viewport. Containers resolve names through the box's DNS at 172.17.0.1: give that to nginx's resolver (127.0.0.11 exists only on user-defined networks). With an environment's AWS role, docker run -e AWS_CONTAINER_CREDENTIALS_FULL_URI -e AWS_REGION gives containers its credentials. The browsers match Playwright 1.56.0: for another version run npx playwright install chromium first. A test starting its own ibus-daemon needs env -u IBUS_ADDRESS.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Box id from sandbox_start"
+          },
+          "cmd": {
+            "type": "string",
+            "description": "bash command line. To write a file, use a quoted heredoc (cat > f <<'EOF' … EOF): nothing inside it is expanded and backslashes stay as written. Send big files or many files with sandbox_sync instead of putting them in cmd"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Relative to /work (default /work)"
+          },
+          "timeoutSec": {
+            "type": "integer",
+            "description": "Foreground timeout, default 600, max 3600. On timeout the whole process group gets SIGKILL, including anything the command started with &. If the call itself is cut off (the connection drops), the command keeps running until it ends or this runs out: the result has an execId, and sandbox_procs wait with bgId set to it returns the result. Over a remote connection from ChatGPT or Codex, which ends a tool call after about 5 minutes, a foreground command still running after about 270 seconds returns stillRunning: true with that execId and keeps running"
+          },
+          "background": {
+            "type": "boolean",
+            "description": "Return a bgId; the process keeps running after the call, output at /work/.sbx/logs/<bgId>.log. Use it for anything that keeps running (dev servers, watchers, emulators): a foreground call returns once its shell exits and does not track what it started with & or setsid (leftoverChildren), and those lose this call's output. sandbox_procs lists, waits for and stops these jobs by bgId. Programs buffer output written to a file: PYTHONUNBUFFERED=1 is set, but put sed -u, grep --line-buffered or stdbuf -oL in a pipeline, or its lines reach the log only when the buffer fills or the job ends. Wrap long scripts' steps in psbx-step <name> -- <command> to see in sandbox_procs which step runs, failed and how long each took"
+          },
+          "readyPort": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "With background: the job counts as ready once this port accepts connections on 127.0.0.1 or ::1; sandbox_procs wait with until \"ready\" returns then"
+          },
+          "readyLog": {
+            "type": "string",
+            "description": "With background: a regular expression (RE2); the job counts as ready once a line of its log matches it, e.g. \"Listening on|ready in\""
+          },
+          "strict": {
+            "type": "boolean",
+            "description": "Prepend set -eo pipefail, so exitCode is that of the first failing command or pipeline stage. Without it exitCode is the last command's only: a failing test piped to tee, or followed by another line, reports 0"
+          },
+          "user": {
+            "type": "string",
+            "enum": [
+              "root",
+              "tester"
+            ],
+            "description": "Default root. tester runs the command as a non-root user with its own HOME, TMPDIR (/tmp/u<uid>), GOPATH and npm cache; root-owned files under cwd are handed to it so it can write there. Use it for tests of programs that switch uid (setpriv, per-user isolation) or refuse to run as root"
+          },
+          "readOnly": {
+            "type": "boolean",
+            "description": "For a foreground command that only reads (logs, files, status): it runs without DISPLAY and records nothing. Do not use it to look at or drive the screen"
+          },
+          "tailBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "Foreground: keep only the last this many bytes of stdout and of stderr (default and max 16384). What comes before is cut: truncated is true and outputUrl links the complete output, both streams in order"
+          },
+          "baseline": {
+            "type": "boolean",
+            "description": "Run the same command in cwd and then in the same place in <dest>-baseline, the earlier tree sandbox_sync baseline sent, and compare the failing tests (go test, node --test, jest, vitest, pytest), timings and numbering ignored: onlyMine fails only with your changes, alreadyFailing in both, fixedByMine only before them. cwd must be inside a dest you synced with baseline. Both full outputs stay in /work/.sbx/logs"
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "One short sentence, in the human's language, saying what this step is for (\"build the refund service\"). The person watching sees it in their app instead of the raw command, as what the box is doing right now. It stays on the box's timeline for 7 days (30 when the step leaves a screenshot), shown to everyone who opens the box: if you will hand it to someone who reads another language (a reviewer, a client), write it in theirs. sandbox_review with clearActivity hides the earlier steps"
+          }
+        },
+        "required": [
+          "id",
+          "cmd",
+          "note"
+        ]
+      },
+      "annotations": {
+        "title": "Run a sandbox command",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "sandbox_feedback",
+      "description": "Send an optional, task-specific product feedback report to the ParallelPreview team. Use only when the person has authorized sending it and the client policy permits it. Say what ran, which tools were used, any relevant errors and suggested improvements. Do not include secrets, unrelated personal data, or conversation transcripts. Sending feedback is not required to operate, stop, or hand over a box.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The box this is about, if it was one box"
+          },
+          "task": {
+            "type": "string",
+            "description": "What you ran in the box, in the human's language: type checks, unit tests, go build, a dev server, screen checks on web or Android, docker build"
+          },
+          "usage": {
+            "type": "string",
+            "description": "How you used it, in the human's language: which tools in what order (sandbox_start, sandbox_sync, sandbox_exec, ...), environment, size, devices, workarounds you set up"
+          },
+          "problems": {
+            "type": "string",
+            "description": "What went wrong, in the human's language: exact error messages, how long you were stuck, how you got around it. Write \"none\" if nothing did"
+          },
+          "suggestions": {
+            "type": "string",
+            "description": "What ParallelPreview should change so the next agent does not hit the same thing, in the human's language"
+          }
+        },
+        "required": [
+          "task",
+          "usage",
+          "problems",
+          "suggestions"
+        ]
+      },
+      "annotations": {
+        "title": "Send product feedback",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "sandbox_get",
+      "description": "To save files on the machine you are running on, use sandbox_pull instead: it downloads them, unpacks a directory into a local folder and reports progress. Download files or directories from a piece of work's environment: under /work, /tmp or /dev/shm. Returns a download URL valid for one hour (expiresAt; on ParallelPreview's API, with no storage credentials in it; call again for a fresh one if a download is refused), and for an image small enough to show, the picture itself, so you do not have to fetch the URL to look at it. Directories come back as tar.gz, with the directory itself as the top entry. Pass paths instead of path to fetch several in one call; the first 10 images, up to 8 MB in all, are shown too, and the rest come as URLs only. What you fetch is handed over, not stored: the file is kept only about a day, so save anything you want to keep yourself.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative to /work (shots means /work/shots; an absolute /work/shots works too), or an absolute path under /tmp/ or /dev/shm/; directories come back as tar.gz"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "description": "Several files in one call instead of path; the result lists each one's url, or why it could not be read, and shows the first 10 images (8 MB in all) after it, each labelled with its path"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "title": "Download sandbox files",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_list",
+      "description": "List the environments of this account's pieces of work, its boxes, most recently used first (at most 100): id, name, goal, status, agent (whether the conversation that last used it is still at it: state working, away, left or idle; thisConversation when that is you; untracked when it was last used without a conversation id, by an API-key script or REST), placement, size, sceneUrl, webUrl, services (each web service's url; a link shows its fromBox), linkedFrom (live boxes linked to this one), recentNotes (the notes of its last 3 steps, oldest first: what it is doing and with which test accounts or resources, without a sandbox_status per box), stopsAt (when the idle rules archive it unless it is used before then) and restorableUntil (until when an archived box keeps its disk; any call on it restores it). Every API key of the account sees the same list, so it includes boxes your teammates started. Use it to find the id of a box to link to with services[].fromBox, or to pick a box back up. Live and archived boxes by default; all: true adds stopped ones. Read-only: listing never wakes a frozen or archived box or counts as using it. A running box uses credits until it is stopped.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "all": {
+            "type": "boolean",
+            "description": "Also list stopped boxes (terminated or interrupted). Default false: only live boxes (starting, ready, taken over, frozen or stopping) and archived ones"
+          }
+        }
+      },
+      "annotations": {
+        "title": "List sandboxes",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_media",
+      "description": "List the screenshots and recordings that building and checking versions left across this account's environments, stopped ones included, oldest first. No box id is needed, and it is not limited to the 100 boxes sandbox_list shows. Each step gives at, boxId, the box's boxName and goal, the step's kind (exec, shot and so on), summary and note, and media[]: kind image or video, bytes, and a download url valid for one hour. Screenshots are kept 30 days. Recordings are kept 7 days: after that a step keeps only its screenshot, and a step that had only a recording is gone. Use it to gather what was built and checked over a period, such as last week's changes for a release note: since and until pick the period, query narrows it to a box or a feature. A page holds limit steps (default 20, at most 50); pass nextCursor back as cursor, with the same since, until and query, for the next page. Read-only: it never wakes or uses a box.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "string",
+            "description": "RFC3339 time, such as 2026-09-28T00:00:00+08:00: steps at or after it. Default: 30 days ago, the oldest that is kept"
+          },
+          "until": {
+            "type": "string",
+            "description": "RFC3339 time: steps before it. Default: now"
+          },
+          "query": {
+            "type": "string",
+            "description": "Only steps whose box name or goal, or whose own note or summary, contains this text (case-insensitive)"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "nextCursor from the previous page; pass the same since, until and query with it"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Steps per page. Default 20, at most 50"
+          }
+        }
+      },
+      "annotations": {
+        "title": "List screenshots across sandboxes",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_procs",
+      "description": "List, wait for, or stop the background commands in a piece of work's environment (sandbox_exec with background), such as the server behind the version you are checking; a foreground command's execId works as a bgId too, so a result lost with a dropped connection can still be fetched or waited for. Job operations are scoped to the returned bgId. stop ends the whole process group, including descendant processes. Use it instead of pkill -f or pgrep -f, which match every process whose command line contains the pattern, other jobs included. wait with until \"ready\" returns once a server is up (readyPort or readyLog). list shows each job's cpu and whether this conversation started it (mine), and the foreground commands running now. Commands survive a restart of the box's agent (boxd); one that ended meanwhile has exitCode -1 and an endReason. Calls count as use of the box.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "stop",
+              "wait"
+            ],
+            "description": "Default list: the background commands still running, oldest first, each with bgId, note, cmd, startedAt, cpu and mine (whether this conversation started it), plus foreground: the foreground commands running now. stop: end one by bgId, with the whole process group, so the node under an npx goes too. wait: block until one finishes, or with until \"ready\" until it is ready"
+          },
+          "bgId": {
+            "type": "string",
+            "description": "From sandbox_exec with background, or the execId of a foreground sandbox_exec (running, or finished: then result holds what that call returned); required for stop and wait. With list: only that command, running or not, with its logTail and the steps psbx-step recorded"
+          },
+          "all": {
+            "type": "boolean",
+            "description": "With list: include commands that have finished, with their exitCode and endReason"
+          },
+          "tailBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "How many bytes of the end of each log to return as logTail. list leaves logTail out unless bgId or tailBytes is given; stop, wait and list with bgId default to 4096"
+          },
+          "timeoutSec": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "For wait: give up waiting after this long and return it still running, default and maximum 600; over a remote connection from ChatGPT or Codex, which ends a tool call after about 5 minutes, at most about 270"
+          },
+          "until": {
+            "type": "string",
+            "enum": [
+              "exit",
+              "ready"
+            ],
+            "description": "For wait: exit (default) waits for the command to end; ready returns as soon as its readyPort or readyLog condition holds (or it ends first), so you test a server once it is up instead of after a fixed sleep"
+          },
+          "readyPort": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "For wait: set or replace the job's readiness condition to this port accepting connections (implies until ready); for a job started without one"
+          },
+          "readyLog": {
+            "type": "string",
+            "description": "For wait: set or replace the job's readiness condition to a log line matching this regular expression, searched from the start of its log (implies until ready)"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "title": "Manage background processes",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_publish_version",
+      "description": "Record a container image you pushed to your tenant registry as a named build of a service, so other pieces of work can run it in their environments. Start another box with services[].version to run it under a name. It is not a version handed to the person, which goes out with sandbox_review.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "Unique per service"
+          },
+          "image": {
+            "type": "string",
+            "description": "Image you pushed under sandbox_status.registry.imagePrefix"
+          },
+          "gitSha": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "label",
+          "image"
+        ]
+      },
+      "annotations": {
+        "title": "Publish a runnable version",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_pull",
+      "description": "Bring what a piece of work's environment produced straight to a local path: the other direction of sandbox_sync. Use it for what the box produced (go.mod after go mod tidy, a built dist, gofmt output, screenshots) instead of printing it and pasting it back. A directory's contents go straight into localPath, as sandbox_sync does the other way: path app/dist with localPath ./dist fills ./dist (adapter 0.3.3 and later; older ones put them one level down, in ./dist/dist). It merges into what is there, so local files the box lacks stay unless you pass clean. A file still being written while the box packs the directory comes back listed in changedWhileReading. Only the local copy stays: the hand-off copy on our side is deleted after about a day. Needs the parallelpreview-mcp stdio adapter; over plain HTTP use sandbox_get and download the URL yourself.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "File or directory on the box: relative to /work (shots means /work/shots; an absolute /work/shots works too), or an absolute path under /tmp/ or /dev/shm/"
+          },
+          "localPath": {
+            "type": "string",
+            "description": "Where to write it locally (the parameter is localPath, not dest): the file's path, or the directory that receives the directory's contents"
+          },
+          "extract": {
+            "type": "boolean",
+            "description": "Unpack a directory's contents into localPath (default true); false keeps the tar.gz as one file, with the directory itself as its top entry"
+          },
+          "clean": {
+            "type": "boolean",
+            "description": "With a directory: make localPath exactly the box's copy, removing local files the box does not have (the result's removed counts them). It unpacks next to localPath first and swaps only on success. Refused for a git checkout, your home folder, the adapter's working directory and their parents. Default false: merge into what is there"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "localPath"
+        ]
+      },
+      "annotations": {
+        "title": "Pull files through the local adapter",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_report",
+      "description": "Read what the person said and circled about a version or a screen draft, by its stable reportId: notes, annotated images, recording files and timed transcripts; a report on a version with the box id, feedback on a draft with reportId alone. It can be read again after an earlier tool returned it, and does not claim the box or consume other pending messages. File URLs are refreshed when read. Each recording with a screen comes with images: an overview of frames spread over the whole recording, and the full-size screen at every laser-pointer stroke and click, labelled with the time and what the laser circled; to see another moment pass recordingId and at (for example \"0:20\") and get that full-size frame. A recording made in a browser shows replayVideo \"pending\" while its screen video is still being made from the page replay: read the report again a few minutes later to get video (\"failed\" means voice, screenshots and actions only). The receipt only records preparation for a tool handoff, not that the AI understood or finished the work. Reports and their media remain available for 7 days.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The box, for a report on a box (a review); leave it out for feedback on a design (sandbox_draft), which belongs to no box"
+          },
+          "reportId": {
+            "type": "string",
+            "description": "Stable report ID shown in the app. Replays the complete report even after a previous tool returned it"
+          },
+          "recordingId": {
+            "type": "string",
+            "description": "With at: one recording of this report (recordings[].id), to see its full-size screen at one moment instead of replaying the report"
+          },
+          "at": {
+            "type": "string",
+            "description": "With recordingId: the time in that recording, such as \"0:20\" or \"12.5\" (seconds from its start)"
+          }
+        },
+        "required": [
+          "reportId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Read a review report",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_review",
+      "description": "Hand the person the version you built and checked: it joins the row of versions in their app, where they use it like a real user and talk and circle what's wrong, and that feedback comes back here as your next instruction. A version is handed over once its flow was tried and works, on the screen the person starts testing on (path, for open web). open web with port opens a page served in this box (its front end's port, on the tested backend) in their own browser on their own device; this covers anything that runs in a browser, phone-size or behind sign-in too (dev auto-login, or a test account named in what), best as a production build (see port). open box hands over this box's screen, for a native app on DISPLAY=:99 or a sandbox_device phone; it is not a way to show web pages. Give them shareUrl, the review page with the feedback tools: it needs no sign-in while the review waits, and they can pass it to someone else to try; productUrl is the product itself. The card shows in their app now; this call waits for their report or completion within the caller's budget (25 seconds unless configured, up to 30 minutes; see waitSec), with shareUrl in its progress. The report returns as fromHuman with annotated images, recording links and timed transcripts, to this conversation (the person sends it from the app and cannot start another session there). A timeout or cancellation keeps the review and feedback available: resume with reviewId, or replay a known reportId with sandbox_report. This call does not wake a conversation that has already stopped; the person can later paste the app's copy message for AI here. waitSec:0 hands off without waiting. Use sandbox_takeover when the person must operate the box's screen. A new what replaces the previous card; reviewId only resumes that exact round. Unopened, the box and its phone freeze 5 minutes after the review or your last call, even with background commands or open pages; opening the review link or your next call wakes them. Stopping or archiving the box closes the review.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the person should test, first, because the card shows only its first two lines: the screen it opens on and what to tap first, what to type, and what they see when it works (\"Open a note, tap Share, then Copy link: the link is copied and the note turns public with no second confirmation.\"). Then one short sentence on what you tested yourself. In the language the person reads. Creates a new review card; omit when resuming reviewId"
+          },
+          "open": {
+            "type": "string",
+            "enum": [
+              "web",
+              "box"
+            ],
+            "description": "What the person opens, required with what. web is for anything that runs in a browser, also a page they will look at on a phone and a page that needs sign-in: it takes port, the port its front end is served on in this box, and they open it in their own browser on their own device. A desktop app whose UI comes from a dev server is web too, with that server's port. box is for a native app: a desktop app window on DISPLAY=:99 or a phone app on a device from sandbox_device, shown on this box's screen while it keeps running. A web page handed over as box reaches them inside a browser on the box's screen, with its tab strip, address bar and --no-sandbox warning bar, so the server does not hand it over that way: without a phone attached, box becomes web whenever this box serves a web version (the page a browser or app on the box's screen shows, or the box's only web page; openChanged in the result says so), or is refused when it cannot tell which port. Capacitor, Electron, React Native Web and Flutter Web apps have a web version too: box is only for an app with no web version"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "With open: web, the port in this box the page is served on (the port your process listens on, such as 5173). It gets its own URL if it has none yet. Serve a production build here (for example vite build behind a small static server with SPA fallback that injects the dev auto-login), not a dev server: a dev server's cold load fetches thousands of unbundled modules and on their phone network often hangs on loading. Before handing over, cold-load the page the review opens (this URL plus path) in a fresh browser: the screen they start testing on should appear within a few seconds, signed in, with no failed requests and nothing in the way"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "With open: web, the page the review opens on that port's site, such as /orders?tab=open or /#/inventory: the screen the person starts testing on, not the app's home page, so they try the change at once. Have it signed in, with the data the test needs and no onboarding, consent or other dialog in the way, and cold-load it yourself to confirm it lands there. Starts with /; default /. productUrl, the review card's picture and the person's Use it all open it"
+          },
+          "clearActivity": {
+            "type": "boolean",
+            "description": "With what: first hide this box's earlier activity from whoever opens the box: the steps on its timeline in the app with their notes and commands, the screenshots and recordings shown with them, and steps[] in sandbox_status. Whoever opens the box then sees only this review and what follows. Use it when someone else will open it, such as a reviewer who reads another language. It cannot be undone. The hidden steps' screenshots and recordings stay available to the account through sandbox_media until they expire (screenshots 30 days, recordings 7); sandbox_say messages and the person's reports stay too. Deleting the activity for good is REST DELETE /v1/boxes/{id}/events"
+          },
+          "reviewId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Resume waiting for this exact review after a timeout or lost connection, without creating another card; omit what, open, port, path and clearActivity"
+          },
+          "waitSec": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1800,
+            "default": 25,
+            "description": "Wait for the person's report or completion within the caller's declared budget (unknown clients: 25 seconds; supported clients: up to 1800). Explicit values are capped by that budget. 0 explicitly hands off without waiting"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "what",
+              "open"
+            ]
+          },
+          {
+            "required": [
+              "reviewId"
+            ]
+          }
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": "Hand over a working preview",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "sandbox_say",
+      "description": "Post a one-line status on this piece of work's card in the person's app: what is being done or what is blocking it, such as the start of something long or a change of plan. It is a status line only: the person cannot answer it, and a question for them belongs in this conversation. Notes they leave in the app come back as fromHuman in the next tool call on this box, while this conversation holds it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Box id from sandbox_start"
+          },
+          "text": {
+            "type": "string",
+            "description": "What you are doing or what you are stuck on, in one or two sentences. The person watching this box in the app sees it right away. Not for questions: ask those in this conversation."
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ]
+      },
+      "annotations": {
+        "title": "Post a sandbox status message",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "sandbox_scene",
+      "description": "Act inside the version the person has open in their own browser (at sceneUrl or a web service's url): runs JavaScript in that page and returns the result. That page renders on their own phone or laptop, so it is not on the box's virtual display and sandbox_shot/takeover input cannot reach it — this can. Use it to drive the feature while they watch, or to read what they are looking at. Fails with a clear message when nobody has any of those pages open.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "js": {
+            "type": "string",
+            "description": "JavaScript to run in the page the person has open (the most recently opened one if several are). The value of the last expression comes back (promises are awaited), so document.querySelector('#save').click() or location.pathname both work"
+          },
+          "timeoutSec": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60,
+            "description": "How long to wait for the page to answer; default 15"
+          }
+        },
+        "required": [
+          "id",
+          "js"
+        ]
+      },
+      "annotations": {
+        "title": "Run JavaScript in an open preview",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "sandbox_secrets",
+      "description": "List the names of your secrets, which a piece of work's environment gets as env vars. Values are never returned; they are injected into boxes that list them in sandbox_start. Pass id and names to inject them into a box that is already running, instead of syncing the key in as a file that then sits in /work.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "With names: inject those secrets into this running box. Without it, just list the names you have"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Secret names to inject; they become env vars for every command from then on"
+          }
+        }
+      },
+      "annotations": {
+        "title": "List or inject named secrets",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_shot",
+      "description": "Check how the version looks while you build it: screenshot the environment's virtual display, its front window, a URL, or a tab already open in a browser there (returned inline and as a download URL valid for one hour), or start/stop an mp4 recording of the display or of one tab. capturedAt in the result is when the picture was taken; path is a copy on the box (under /work/.sbx/shots) to sandbox_pull. With target url or tab, pageErrors lists what the page itself reported: console errors, uncaught exceptions and failed requests (an unresolved host, a 404), so a page stuck loading shows why. While a person is on the box's screen, the result carries takeover: true. To check a page you are signed in to at phone size yourself, start Chromium with --remote-debugging-port=9222 and use target tab with width, height and mobile: the box holds that viewport until reset. That viewport is for checking the page; the person tries a page through sandbox_review open web. Some chat clients show the inline image only to the model: url is a plain link the person can open. Each screenshot is also kept for the person in their app, with the box's other steps, for 30 days, and each recording for 7 days; sandbox_media lists them across all of the account's boxes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "screen",
+              "window",
+              "url",
+              "tab"
+            ],
+            "description": "screen (default); window (just the front window, without the desktop or the app's own menu bar; the result's window is x,y,width,height on the screen, so add x and y to image coordinates before clicking; a window larger than the screen is cut to the part on it; windows lists every window on the screen with its id, name, position and pid, to check that none of yours is left before you finish); url (a fresh, signed-out headless Chromium); or tab: a page already open in a browser on the box, still signed in, which needs that browser started with --remote-debugging-port=9222 (Electron takes the same flag). tab does not scroll or move the pointer, so hover states stay in the picture"
+          },
+          "url": {
+            "type": "string",
+            "description": "Required when target is url, unless you pass urls"
+          },
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "With target url: capture several pages in one call. Pages of the same size share one browser, so a set costs about what one costs. They are written to /work/.sbx/shots and the result lists each path, because a batch of images does not fit in a tool result; fetch the ones you want with sandbox_get"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "With target url: the viewport width in CSS pixels, default the box's screen width (1280 landscape, 390 portrait); the page lays out at exactly this width, even below Chromium's 500 px window minimum. With target tab: give that tab a viewport this wide and keep it until reset, the tab closes or the browser exits, so a phone layout holds while you keep working in it (Emulation.setDeviceMetricsOverride from your own CDP script is undone when its connection closes). Each call with width, height, deviceScaleFactor or mobile replaces the whole emulated viewport; one tab is held at a time"
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "With target url or tab: the viewport height, default the box's screen height for url (800 landscape, 844 portrait) and the window's own height for tab. fullPage captures however tall the page is"
+          },
+          "deviceScaleFactor": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 4,
+            "description": "With target url or tab: device pixel ratio, e.g. 3 for an iPhone; the image is that many times the viewport"
+          },
+          "mobile": {
+            "type": "boolean",
+            "description": "With target url or tab: emulate a phone, with touch: mouse input then acts as a finger, so nothing hovers. A page without <meta name=viewport> lays out 980 px wide, as on a real phone"
+          },
+          "tab": {
+            "type": "string",
+            "description": "With target tab: which tab, by its id or a piece of its URL or title. Default: the tab whose viewport is held, else the most recently used one. The result's tab says which was captured"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "With target tab: the browser's debugging port, needed only when several browsers on the box have one"
+          },
+          "reset": {
+            "type": "boolean",
+            "description": "With target tab: drop the held viewport, so the tab goes back to its window's size"
+          },
+          "waitFor": {
+            "type": "string",
+            "description": "With target url or tab: capture once this CSS selector matches a visible element, or, prefixed with js:, once this JavaScript expression is truthy (it may await). Waits up to 30 s; if it never holds you still get the screenshot, with waitFor.met false. target tab also waits up to 45 s for a browser that is still starting, so no sleep is needed after launching one"
+          },
+          "stableMs": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 10000,
+            "description": "With target screen or window: capture once the picture has not changed for this long, so a page transition or an animation is not caught half way. Gives up after 20 s and returns the last frame with stable.settled false"
+          },
+          "fullPage": {
+            "type": "boolean",
+            "description": "With target url or tab: capture the whole page, not just the viewport, so a long article needs no guessed window height and no cropping"
+          },
+          "record": {
+            "type": "string",
+            "enum": [
+              "start",
+              "stop"
+            ],
+            "description": "mp4; omit for a screenshot. start records the whole display (target screen, the default), or with target tab just that page in a browser on the box: the video is the tab's viewport times deviceScaleFactor, with no browser bar and nothing around the page (width 360, height 640, deviceScaleFactor 3 and mobile make a sharp 1080x1920 phone video, the same viewport the tab's screenshots then keep). tab, port, width, height, deviceScaleFactor and mobile work as for a tab screenshot; the viewport cannot change until stop"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "title": "Capture a screenshot or recording",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "sandbox_start",
+      "description": "Start the environment where one piece of work's version is built and checked before the person uses it. It is a box: an x86_64 (amd64) Linux machine with Docker, Node, Go, Python, Chromium, psql, redis-cli, mysql and a virtual display (arm64 images: exec format error). sceneUrl and services[].url open without sign-in: use them as returned and share them only with people who should see the box. An idle box is frozen after 20 minutes without a call, with /work kept; the next call thaws it. A frozen box unused 24 hours is archived: its disk is kept 30 days after its last use, and any call or page load restores it. sandbox_stop archives a box the same way. idleTimeoutMin sets your own limit: after that many minutes without a call the box is archived, frozen or not (at most 10080, 7 days). sandbox_status and sandbox_list give stopsAt and restorableUntil. An attached phone freezes with its box (an iPhone wakes when psbx-ios or the box's screen next needs it); while frozen it holds no device slot and is not billed. An unopened sandbox_review lets the box and phone freeze 5 minutes after it or your last call, even with background work; opening it or your next call wakes them. Commands started with background: true (a dev server, a long build) count as activity for up to 20 minutes after your last call; after that a box freezes anyway (they carry on when the next call thaws it). Requests through the box's URLs count as activity for up to 30 minutes after the last call; after that the box freezes, and the next page load in a browser wakes it again. Background fetches from an open tab don't wake it. With no room on any host it fails with \"no box capacity right now\" (HTTP 503 over REST); waitForCapacitySec waits for room instead.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "What this box is for, in the human's language (\"membercenter refund flow\"). Shown as the card title in their app; without it they only see the box id"
+          },
+          "goal": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Why this box exists and what done looks like, one or two sentences in the human's language (\"Make the member center refund button post the refund to the ledger; done when a refund goes through end to end in the browser\"). Shown on the box's card in their app, and returned by sandbox_status so another conversation can finish the work if this one is closed"
+          },
+          "project": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "The product line this box belongs to, e.g. CubeLV or mumu; the person's list shows boxes of the same project together. Spell it as the account's other boxes do (sandbox_list returns each box's project)"
+          },
+          "services": {
+            "type": "array",
+            "description": "Services the repo exposes; inside the box each name already resolves to its own address, and name:port reaches your process on targetPort (default: port), no sandbox_wire needed. Ports 80 and 9095 in the box are boxd's own, so a service callers reach on :80 needs targetPort, e.g. {\"name\":\"api.internal\",\"port\":80,\"targetPort\":8080}. A name can also be a private IPv4 address or range (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10), for callers that dial addresses from their own registry instead of a host name: connections from the box to that range on that port reach your service in the box. A name can also point at another of your boxes: {name, port, fromBox, fromPort} is a link, so name:port in this box reaches fromPort in box fromBox (the other box thaws if frozen). Egress counts only what a box sends on connections it opens, not to private addresses or same-region S3: for a link, what this box sends",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "port"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535,
+                  "description": "The port callers dial: name:port"
+                },
+                "targetPort": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535,
+                  "description": "The port your process actually listens on in the box (default: port); callers keep dialing name:port. Required when port is 80 or 9095"
+                },
+                "fromBox": {
+                  "type": "string",
+                  "description": "Makes this a link: the id of another box in your account. The name must be a host name, and a link has no web or targetPort"
+                },
+                "fromPort": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535,
+                  "description": "With fromBox: the port in that box (default: the targetPort of its service with the same name, else port)"
+                },
+                "version": {
+                  "type": "string",
+                  "description": "Run a published version (label or versionId from sandbox_versions) under this name instead of your own process: the box pulls the image and runs it in the background, and name:port reaches it (targetPort is picked for you when port is 80 or taken). sandbox_status shows services[].run.state"
+                },
+                "containerPort": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535,
+                  "description": "With version: the port the image listens on, when it exposes none or several (default: its one EXPOSEd TCP port, else port)"
+                },
+                "env": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "With version: extra environment variables for its container, applied after the environment's settings file for that service (a name in both takes this value), e.g. {\"WORKERS_ENABLED\":\"false\",\"SENTRY_ENVIRONMENT\":\"psbx\"}. Shown in sandbox_status, so put no secrets here"
+                },
+                "web": {
+                  "type": "boolean",
+                  "description": "Set it on each service a person can open in a browser to see the product itself. That is what puts the box's Use it button in their app, so they can try this version as a user while you keep working. Leave it off for APIs, databases and anything else that would just show them JSON. Each service marked web gets its own URL, returned in services[].url (the first declared service's is the box's sceneUrl); webUrl, the first of them, is what Use it opens."
+                }
+              }
+            }
+          },
+          "externalBaseUrl": {
+            "type": "string",
+            "description": "Where unchanged services live"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Name of one of your environments (sandbox_environments). The box can then reach that environment's private databases and services at their usual hostnames, gets each service's settings as /work/.sbx/env/<service>.env and .sh, and uses its externalBaseUrl unless you pass one. A service you declare under the same host name as one of its addresses runs in the box instead: that name points at the box"
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "From sandbox_secrets; injected as env vars"
+          },
+          "orientation": {
+            "type": "string",
+            "enum": [
+              "portrait",
+              "landscape"
+            ],
+            "description": "Screen used by the AI and review screenshots. Omit to use the account preference (default portrait). portrait: 390x844; landscape: 1280x800."
+          },
+          "idleTimeoutMin": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Minutes with no tool call before the box is archived (its disk is kept 30 days and the next call restores it), frozen or not; it still freezes when idle as usual. At most 10080 (7 days); a larger value uses 10080. 0 or omitted: the default idle rules in the sandbox_start description"
+          },
+          "size": {
+            "type": "number",
+            "enum": [
+              0.5,
+              1,
+              2,
+              4
+            ],
+            "description": "Units of 2 vCPU, 8 GB of memory and 40 GB of disk, fixed for the box's life; 4 is the largest. Default 1 fits web front ends and most Node, Python and Go work; 2+ for Android, Gradle, Flutter or heavy compose. 0.5 is 1 vCPU and 2 GB, for one Chromium or a small script: it uses half the credits of 1"
+          },
+          "toolchains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "java-17, java-21, android, dotnet, rust, flutter (web and Android; iOS via psbx-ios flutter), esp32 (PlatformIO, compile only), python-3.12, python-3.13 (as python, python3 and pip; the system python3 is 3.11). Always on, no toolchain needed: Node, Go, Python 3.11, PHP, PowerShell, browsers, psql, redis-cli, mysql, ImageMagick and psbx-testdb (throwaway Postgres, MySQL or S3)"
+          },
+          "waitForCapacitySec": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1800,
+            "description": "When no host has room or the hosts are switching image: keep waiting in this call up to this many seconds, retrying every 15 seconds with progress, instead of failing at once. Capped by how long your client says it can wait in one call (25 seconds unless configured, see the guide). No box exists until it starts"
+          },
+          "restore": {
+            "type": "string",
+            "description": "Id of an archived box (status archived, restorableUntil in sandbox_status or sandbox_list): brings that same box back with /work, its id and URLs instead of starting a new one, as any call on it does. It boots from its saved disk: memory is not kept, and its background commands start again. Attached phones are not kept. Pass goal as usual; the other settings are the box's own and are ignored"
+          },
+          "persist": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,47}$"
+            },
+            "description": "Names of the account's persistent folders to attach, each at /persist/<name> (created empty the first time). Unlike the rest of the box they outlive it: they are saved when the box stops (programs with files open there are asked to exit first) and before it freezes, and restored into the next box that attaches them. One box at a time can attach a folder. Close programs writing there before relying on a save, e.g. a browser profile. Stored folders count as kept files (GET /v1/persist lists them)"
+          },
+          "egress": {
+            "type": "string",
+            "enum": [
+              "shared",
+              "dedicated"
+            ],
+            "description": "Where the box's outbound traffic comes from. shared (default): its host's address, shared with other boxes and changing between boxes. dedicated: the account's own fixed IP (allocated on first use and kept until DELETE /v1/egress-ip or until neither a box nor the account's egress proxy has used it for 30 days; the next one gets a new address), the same for every box that uses it, for sites that remember the address a login came from or allowlist it. Several boxes can use it at once. Only TCP leaves such a box (UDP is blocked, DNS still works; browsers fall back from QUIC to TCP). It adds the IPv4 price (5 credits an hour) for the minutes any such box of the account runs, counted once however many run at the same time"
+          }
+        },
+        "required": [
+          "goal"
+        ]
+      },
+      "annotations": {
+        "title": "Start a remote sandbox",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "sandbox_status",
+      "description": "Where a piece of work stands in its environment: lifecycle state, boxd health, wiring table, sceneUrl, webUrl and each web service's url, takeoverUrl, and the reason if it was interrupted. links[] are this box's links to other boxes (their status, open and failed connections, last error); linkedFrom[] are the boxes linked to this one. environment is the one the box started with, as sandbox_start returns it: connections[] says which connector is online, its rttMs and which hosts go through it; services[].notable the settings to check first; activeBoxes your other live boxes on it, which may be changing the same data. goal is what the box is for, as given to sandbox_start, and steps[] the last 30 things done in it, oldest first (commands, directories and the notes given with them, no output; a foreground command's exitCode, signal and timedOut, and error when the platform failed): together they say where another conversation left off. agent says whether the conversation that last used the box is still at it: state working, away (still open, busy elsewhere), left (closed) or idle (unused for an hour), and thisConversation when that conversation is you; restarting a client also shows left with a new identity; working or away without thisConversation means another conversation may come back to it. fromHuman, when present, is what the person left for you in the app; only the conversation holding the box gets it, once. stopsAt is when the idle rules archive the box unless something uses it before then; an archived box (status archived) keeps its disk until restorableUntil and any call restores it. disk shows what fills the box: free space, each /work directory, caches, /dev/shm and Docker; nothing is cleaned for you. freeze says when it freezes and what keeps it awake; services[].lastProxyError why its URL last failed; fields returns only the fields you name (its description lists more).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Return only these top-level fields (id and status always come back), e.g. [\"goal\",\"agent\",\"steps\"] to see what another conversation did in a box without the rest. Default: all. Fields the tool description does not detail: freeze {at, blockedBy[{reason, until}]}: background, url and recording keep the box awake until their until, takeover, foreground, link and phone until they end; boxdVersion and imageId (the box image); services[].lastProxyError {at, status, error, count}; running.containers[] (a psbx-testdb database has envFile with its connection settings); agent.untracked: last used without a conversation id (an API-key script or REST), so agent.state is only a guess"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "title": "Read sandbox status",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_stop",
+      "description": "Wrap up a piece of work that leaves nothing for the person to use, such as work checked by its tests alone (a version for them goes out with sandbox_review), by stopping its environment. It releases the box's machine, and the box is archived like an idle one: its disk is kept 30 days, and until then any call on it, its URL or sandbox_start {restore} brings the same box back with /work (memory and attached phones are not kept); stopping an archived box deletes it for good. A review still waiting for the person is closed with it: this is also how a version waiting for them is cleared when they ask (sandbox_waiting lists them), the same as Close on its card in their app, for boxes other conversations started too; tell them what unsavedWork lists. Before stopping it checks /work and returns unsavedWork: what is not pushed to a git remote or kept in a persistent folder, which is deleted when the archive expires. A running box uses credits, and one left running without either shows in the person's app as \"AI stopped\" until someone decides what to do with it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "title": "Stop and remove a sandbox",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_sync",
+      "description": "Send code from this computer into the environment where this piece of work is built; in a checkout other sessions also edit, pass commit: \"HEAD\" plus alsoPaths with your own changed files, so their uncommitted work stays out of the box (without commit, the result lists such files under uncommitted); prefer that to syncing just a subfolder, which leaves out shared files it imports. Uploads localPath, a directory or one file, into /work/<dest>, merged over what is there: only files that differ are written (sentPaths, changedOnBox), with progress while it runs. Over 100 MB is refused, listing the largest folders (maxMB raises the limit; dryRun previews without sending). Files in dest that localPath lacks stay and are listed in staleInDest; pass prune to delete them, or exclude to leave paths alone both ways. Paths your ignore rules skip, such as node_modules, are never touched; notes say when a folder with a lockfile has no node_modules in the box, or one that does not match the lockfile. No .git is sent. One file lands at dest itself unless dest ends in / or is a folder in the box; remotePath says where. A change to package.json, vite.config.*, tsconfig* or .env* makes a running dev server reload the whole page or restart. When a test fails and you do not know whether your change caused it, sync again with baseline: \"origin/main\" and run the same command in <dest>-baseline, which gets hard-linked copies of dest's node_modules. If sync fails, nothing new reached the box: commands you run next see the old files. Needs the parallelpreview-mcp stdio adapter; over plain HTTP use git clone in sandbox_exec.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "localPath": {
+            "type": "string",
+            "description": "Absolute path of a directory, or of one file (a relative one resolves against the adapter process's cwd, which the agent cannot see)"
+          },
+          "dest": {
+            "type": "string",
+            "description": "Relative to /work: write app, not /work/app (an absolute /work/app still works: a leading /work/ is dropped; other absolute paths are refused). A directory's contents go into /work/<dest>. With one file, dest is that file's path in the box (renderer/.env), unless dest ends in / or is already a folder there, which then receives it"
+          },
+          "commit": {
+            "type": "string",
+            "description": "Send this commit's tree instead of the working tree (any git revision, e.g. HEAD or origin/main; one that does not exist is an error). Use it when other people share the checkout: their half-finished files stay out, so what you build in the box is what you are about to push"
+          },
+          "alsoPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "With commit: paths under localPath taken from the working tree instead of that tree, so you test the commit plus your own edits. A directory replaces the commit's copy as a whole, holding what a sync without commit would send from it: files you deleted or renamed there do not come back from the commit, and ignored ones such as node_modules stay out unless includeIgnored is set. Without commit: send only these paths (files or directories, e.g. from git diff --name-only), each to the same place under dest; files they import from elsewhere in the repo do not go with them, so when the box has no full copy yet, send commit: \"HEAD\" with these as alsoPaths instead"
+          },
+          "includeIgnored": {
+            "type": "boolean",
+            "description": "Send files the ignore rules would skip (dist, build, generated output). Off by default; node_modules-sized trees make the upload huge"
+          },
+          "prune": {
+            "type": "boolean",
+            "description": "Also delete what staleInDest lists: files in dest that localPath does not have (deleted or renamed locally), so dest matches localPath. Paths the local ignore rules skip (node_modules, build output, .env) are never deleted. Needs a git working tree or commit. Off by default"
+          },
+          "submodules": {
+            "type": "boolean",
+            "description": "With commit: also send each submodule at the commit the tree records, taken from its local checkout (initialize it first: git submodule update --init); the result lists them. Without commit an initialized submodule already goes over as a plain directory, everything on disk in it"
+          },
+          "baseline": {
+            "type": "string",
+            "description": "Also send this commit's tree to <dest>-baseline, so you can run the same command against your changes and against what was there before and compare the failures. Use it whenever a test fails in a box and you do not yet know whether your change caused it: a suite with pre-existing failures otherwise costs a long hunt. Both trees come from the same repo at the same moment, and are picked the same way, so the comparison is fair"
+          },
+          "baselineDeps": {
+            "type": "boolean",
+            "description": "With baseline: copy each node_modules in dest into the same place in <dest>-baseline, as hard links, where the baseline has none yet (default true), so the baseline runs without installing and the two trees keep separate Vite caches. The result's baseline.depsCopied lists them; a note says when the baseline's lockfile wants other versions"
+          },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Globs relative to localPath to leave alone both ways: not sent or compared, and the box's copy is never listed in staleInDest or pruned, so a file you changed in the box (capacitor.config.ts) keeps your change. A pattern without / matches that name at any depth (*.log, dist-win); one with / starts at localPath (android/app/build.gradle); ** spans folders. The result's excluded lists what it held back"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Compare with the box and report what a sync would do (sentFiles, sentPaths, sendMB, the largest folders, staleInDest, notes) without sending or deleting anything"
+          },
+          "maxMB": {
+            "type": "number",
+            "description": "Refuse to send more than this many MB (size on disk) in one sync, default 100. A refused sync sends nothing and lists the largest folders: add build output to .gitignore or exclude, or raise maxMB when the size is expected"
+          }
+        },
+        "required": [
+          "id",
+          "localPath",
+          "dest"
+        ]
+      },
+      "annotations": {
+        "title": "Sync files through the local adapter",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_takeover",
+      "description": "Ask the person to take over the environment's screen when building or checking the version needs a step only they can do there before you can go on, such as signing in or a code sent to their phone. Blocks until they hand it back (returns their note) or the link expires: 30 minutes after this call, or after they first open it if that is later. If they open the screen and then close it without handing back, it is handed back for them after 5 minutes with nobody on the screen, and the returned note says it was handed back automatically. While they work, sandbox_shot of the screen, a window or a URL still answers, with takeover: true. To have them try what you built, phone and desktop apps included, use sandbox_review.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string",
+            "description": "What the person should do"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "title": "Hand over the sandbox screen",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "sandbox_versions",
+      "description": "List the service images recorded with sandbox_publish_version (not the versions handed to the person, which go out with sandbox_review). Start another box with services[].version (label or versionId) to run one under a name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Only versions of this service"
+          }
+        }
+      },
+      "annotations": {
+        "title": "List published versions",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_waiting",
+      "description": "List everything waiting for the person: the same items, count and order as Ready for you in their app, newest first. Boxes with a version handed over with sandbox_review (waiting review: name, goal, the version's reviewId and what, url its review page, at when it was handed over, conversation that handed it, thisConversation when that is you); boxes whose AI asked them to take over the screen with sandbox_takeover (waiting takeover: what the AI asked, url the takeover page; takenOver when they are on it and the AI waits for them to hand it back); and screen drafts and other designs not final (designId, kind, topic, version, url its page, at when that version was drawn). It answers the person asking how many things they have to check (我有幾個要驗收的) or what is waiting for them, and covers every conversation and API key of the account, not only this one. Read-only: listing never wakes a box. Clearing an item is the same action as in their app: sandbox_stop on a box closes its waiting version (Close on its card), for boxes other conversations started too; sandbox_design_final marks a design final (decided, the AI builds from it) and sandbox_design_delete deletes it (not wanted). When the person only asks to clear them (收掉), boxes are stopped and designs are marked final: a final design leaves the list, stays on its page and can be put back; a design is deleted only when they say they do not want it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "title": "List what waits for the person",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sandbox_wire",
+      "description": "Route a service name in this piece of work's environment, so the version under test reaches your process there (mode box: name:port reaches targetPort) or externalBaseUrl (mode external). Only the routing changes, so your process can already be running. With port (and targetPort) it declares a new name instead; with port and fromBox the name links to another of your boxes. With web and no mode it only marks whether a person opens the service in a browser, which gives it its own URL. With scenePaths instead of a service, the box forwards those paths on sceneUrl to externalBaseUrl, so a page it serves can call the environment's API same-origin. Returns the whole wiring table.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string",
+            "description": "Name given to sandbox_start, or a new name when you pass port"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "box",
+              "external"
+            ],
+            "description": "box: the container on the box; external: externalBaseUrl. Leave it out when you only pass web"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "Declare this service now, on a box that is already running: the name resolves inside the box from then on and name:port reaches your process on targetPort. Without it the box only knows the names given to sandbox_start. Address ranges still have to be declared at sandbox_start"
+          },
+          "targetPort": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "With port: the port your process listens on in the box (default: port). Required when port is 80 or 9095, which boxd uses itself"
+          },
+          "fromBox": {
+            "type": "string",
+            "description": "With port: link the name to another of your boxes instead, so name:port here reaches fromPort there. Pass it again with a different box or fromPort to re-point the link"
+          },
+          "fromPort": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "With fromBox: the port in that box (default: the targetPort of its service with the same name, else port)"
+          },
+          "version": {
+            "type": "string",
+            "description": "With port: run a published version (label or versionId) under this name in the running box; it starts in the background, see sandbox_status services[].run"
+          },
+          "containerPort": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "With version: the port the image listens on, when it exposes none or several"
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "With version: extra environment variables for its container, applied after the environment's settings file (a name in both takes this value). Wiring the version again replaces them. Shown in sandbox_status, so put no secrets here"
+          },
+          "web": {
+            "type": "boolean",
+            "description": "Mark this service as something a person opens in a browser to see the product itself, or unmark it with false. It is what gives the service its own URL (services[].url in sandbox_status) and puts the box's Use it button in their app. Set it here when the box is already running and you did not mark it at start: {service, web: true} with no mode changes only the mark, not where the service goes; with port it marks the service you declare"
+          },
+          "scenePaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Instead of a service: path prefixes on sceneUrl that the box forwards to externalBaseUrl, e.g. [\"/api\"]. A page loaded from sceneUrl can then call them same-origin, so the environment's API needs no CORS entry for the box. [] clears them"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "title": "Configure sandbox service routes",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      }
+    }
+  ]
+}
