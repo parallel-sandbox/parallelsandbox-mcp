@@ -104,17 +104,48 @@ const mcpFile = (host, opts = {}) => {
   return "";
 };
 
-// Which ParallelPreview server name this client already runs, under any of its names (or the Claude Code plugin's).
-export function mcpRegistered(host, opts = {}) {
-  if (host === "claude-code" && claudePlugin(opts)) return "plugin";
+// Codex keeps each server in a [mcp_servers.<name>] table, with sub-tables such as [mcp_servers.<name>.env]: the
+// sections of config.toml, each with the server it belongs to.
+function codexSections(text) {
+  const sections = [{ server: "", main: false, lines: [] }];
+  for (const line of text.split("\n")) {
+    if (/^\s*\[/.test(line)) {
+      const m = line.match(/^\s*\[\s*mcp_servers\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\s*(\.[^\]]*)?\]/);
+      sections.push({ server: m ? m[1] || m[2] : "", main: !!m && !m[3], lines: [] });
+    }
+    sections.at(-1).lines.push(line);
+  }
+  return sections;
+}
+
+// This client's ParallelPreview servers, under any of their names: { name, command, url, scope, project }.
+function ourServers(host, opts = {}) {
   const file = mcpFile(host, opts);
   if (host === "codex") {
     const text = existsSync(file) ? readFileSync(file, "utf8") : "";
-    return MCP_SERVER_NAMES.find((n) => text.includes(`[mcp_servers.${n}]`) || text.includes(`[mcp_servers."${n}"]`)) || "";
+    return codexSections(text).filter((s) => s.main && MCP_SERVER_NAMES.includes(s.server)).map((s) => {
+      const body = s.lines.join("\n");
+      return { name: s.server, command: /^\s*command\s*=/m.test(body), url: (body.match(/^\s*url\s*=\s*"([^"]*)"/m) || [])[1] || "" };
+    });
   }
   const config = readJsonFile(file) || {};
-  const servers = [config.mcpServers || {}, ...(host === "claude-code" ? Object.values(config.projects || {}).map((p) => p?.mcpServers || {}) : [])];
-  return MCP_SERVER_NAMES.find((n) => servers.some((s) => s[n])) || "";
+  const scopes = [{ scope: "user", servers: config.mcpServers || {} },
+    ...(host === "claude-code" ? Object.entries(config.projects || {}).map(([project, p]) => ({ scope: "local", project, servers: p?.mcpServers || {} })) : [])];
+  return scopes.flatMap(({ scope, project, servers }) => MCP_SERVER_NAMES.filter((n) => servers[n] && typeof servers[n] === "object").map((n) => ({
+    name: n, command: !!servers[n].command, url: servers[n].url || servers[n].httpUrl || servers[n].serverUrl || "", scope, ...(project ? { project } : {}),
+  })));
+}
+
+// Which ParallelPreview server name this client already runs through the adapter (or the Claude Code plugin's).
+export function mcpRegistered(host, opts = {}) {
+  if (host === "claude-code" && claudePlugin(opts)) return "plugin";
+  return ourServers(host, opts).find((s) => s.command)?.name || "";
+}
+
+// ParallelPreview servers this client reaches straight at the URL. These clients show no feedback card, so nothing
+// brings the person's feedback back to such a connection: installing puts the adapter in its place.
+export function directConnections(host, opts = {}) {
+  return ourServers(host, opts).filter((s) => !s.command && s.url);
 }
 
 function writeFileKeepingBackup(file, text) {
@@ -127,23 +158,31 @@ function writeFileKeepingBackup(file, text) {
 
 const tomlString = (s) => JSON.stringify(String(s));
 
-// Claude Code keeps its MCP servers in a file it rewrites while running, so its own `claude mcp add` adds this one.
-export async function registerMcp(host, { exec = (cmd, args) => promisify(execFile)(cmd, args, { timeout: 60_000 }), entry = mcpEntry(), ...opts } = {}) {
+// Claude Code keeps its MCP servers in a file it rewrites while running, so its own `claude mcp remove` and `claude mcp
+// add` change them. A connection straight to the URL under one of our names goes first (directConnections).
+export async function registerMcp(host, { exec = (cmd, args, options = {}) => promisify(execFile)(cmd, args, { timeout: 60_000, ...options }), entry = mcpEntry(), ...opts } = {}) {
   const file = mcpFile(host, opts);
+  const direct = directConnections(host, opts);
+  const replaced = direct.length ? { replaced: direct.map((d) => d.url) } : {};
   if (host === "claude-code") {
+    for (const d of direct) await exec("claude", ["mcp", "remove", "--scope", d.scope, d.name], d.project ? { cwd: d.project } : {});
     await exec("claude", ["mcp", "add", "--scope", "user", "parallelpreview", "--", entry.command, ...entry.args]);
-    return { file, how: "claude mcp add --scope user" };
+    return { file, how: "claude mcp add --scope user", ...replaced };
   }
   if (host === "codex") {
-    const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+    const original = existsSync(file) ? readFileSync(file, "utf8") : "";
+    const names = new Set(direct.map((d) => d.name));
+    const text = names.size ? codexSections(original).filter((s) => !names.has(s.server)).map((s) => s.lines.join("\n")).join("\n").replace(/\n{3,}/g, "\n\n") : original;
     const block = ["[mcp_servers.parallelpreview]", `command = ${tomlString(entry.command)}`, `args = [${entry.args.map(tomlString).join(", ")}]`, "startup_timeout_sec = 60", "tool_timeout_sec = 3900"].join("\n");
     writeFileKeepingBackup(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}${text ? "\n" : ""}${block}\n`);
-    return { file };
+    return { file, ...replaced };
   }
   const config = readJsonFile(file) || {};
-  config.mcpServers = { ...(config.mcpServers || {}), parallelpreview: { command: entry.command, args: entry.args } };
+  const servers = { ...(config.mcpServers || {}) };
+  for (const d of direct) delete servers[d.name];
+  config.mcpServers = { ...servers, parallelpreview: { command: entry.command, args: entry.args } };
   writeFileKeepingBackup(file, JSON.stringify(config, null, 2) + "\n");
-  return { file };
+  return { file, ...replaced };
 }
 
 // Pure merge: drops every ParallelPreview entry (this package's or an earlier one's, under any event), appends the
@@ -203,10 +242,11 @@ export function setupPlan(host, { service = true, ...opts } = {}) {
   const config = hostConfig(host, opts);
   if (!config) return null;
   const registered = mcpRegistered(host, opts), plugin = host === "claude-code" ? claudePlugin(opts) : null;
+  const direct = registered ? [] : directConnections(host, opts);
   const unit = SERVICE_HOSTS.includes(host) && service ? serviceUnit(opts) : null;
   return [
     { step: "mcp", done: !!registered, text: registered ? `MCP server: already set up (${registered === "plugin" ? "ParallelPreview plugin" : registered})`
-      : `MCP server "parallelpreview" in ${host === "claude-code" ? "Claude Code's user settings (claude mcp add --scope user)" : mcpFile(host, opts)}` },
+      : `MCP server "parallelpreview" in ${host === "claude-code" ? "Claude Code's user settings (claude mcp add --scope user)" : mcpFile(host, opts)}${direct.length ? `, in place of the connection straight to ${direct[0].url}, which brings no feedback back in ${NAMES[host]}` : ""}` },
     hooksStep(host, config, plugin, opts),
     ...(unit ? [{ step: "service", done: serviceInstalled(opts), text: `Background service (${unit.kind}: ${unit.file})${!serviceInstalled(opts) && existsSync(unit.file) ? ", replacing the one an earlier ParallelPreview release set up" : ""}, always running on this computer: ${SERVICE_PURPOSE[host]}` }] : []),
   ];
@@ -255,7 +295,7 @@ export async function installMain(argv = process.argv.slice(2), { interactive = 
   const result = await setup(host, opts);
   for (const d of result.done) {
     if (d.failed) print(`MCP server not added (${d.error}). Add it with: ${d.command}`);
-    else print(`Done: ${d.step}${d.file ? ` (${d.file})` : ""}`);
+    else print(`Done: ${d.step}${d.file ? ` (${d.file})` : ""}${d.replaced ? `, in place of ${d.replaced.join(", ")}` : ""}`);
   }
   if (host === "gemini" || (host === "codex" && result.done.some((d) => d.step === "mcp"))) print(`${NAMES[host]} picks up the new settings from its next start.`);
   return 0;

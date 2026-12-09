@@ -6,7 +6,7 @@ import test from "node:test";
 import { attachReview, createFeedbackRoute, followUpText, mailFor, paths, readJson, runRelay, sessionKey, sleep, ticketKey, VERSION, waiterPidFile, writeJson } from "./feedback-relay.mjs";
 import { claudeSettingSources, runHook } from "./feedback-hook.mjs";
 import { claudeInvocation, claudeProjectName, DROP_REFUSED, followUpEntry, readResumeInfo, resumeBlocker, resumeConsentFile, resumeLogFile, startResume, toolPrefix } from "./feedback-resume.mjs";
-import { claudePlugin, hooksInstalled, installMain, installNote, mcpRegistered, setup, setupInstructions, setupPlan } from "./feedback-install.mjs";
+import { claudePlugin, directConnections, hooksInstalled, installMain, installNote, mcpRegistered, setup, setupInstructions, setupPlan } from "./feedback-install.mjs";
 import { hookCommandVersion, hookSets, isEarlierHook } from "./feedback-hook-settings.mjs";
 import { installService, pendingCredentials, runService, serviceAgreed, serviceArgs, serviceInstalled, serviceName, serviceUnit, upgradeService } from "./feedback-service.mjs";
 
@@ -325,6 +325,47 @@ test("Codex, Cursor and Gemini CLI each get their MCP server and hooks in one st
   mkdirSync(join(other, ".cursor"), { recursive: true });
   writeFileSync(join(other, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { parallelsandbox: { command: "npx" } } }));
   assert.equal(mcpRegistered("cursor", { home: other, env }), "parallelsandbox");
+});
+
+test("a connection straight to the URL is not set up: installing puts the adapter in its place", async () => {
+  const URL = "https://mcp.parallelpreview.com/mcp";
+  // Claude Code: the URL entry in user settings and one in a project's local settings, under two of our names.
+  const home = tmp(), env = { CLAUDE_CONFIG_DIR: join(home, ".claude"), PSBX_FEEDBACK_DIR: join(home, "fb"), PATH: "/usr/bin" };
+  mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true });
+  writeFileSync(join(env.CLAUDE_CONFIG_DIR, ".claude.json"), JSON.stringify({
+    mcpServers: { parallelpreview: { type: "http", url: URL }, other: { command: "x" } },
+    projects: { "/work/app": { mcpServers: { parallelsandbox: { type: "http", url: URL } } } },
+  }));
+  assert.equal(mcpRegistered("claude-code", { home, env }), "");
+  assert.deepEqual(directConnections("claude-code", { home, env }).map((d) => [d.name, d.scope, d.project || ""]), [["parallelpreview", "user", ""], ["parallelsandbox", "local", "/work/app"]]);
+  const step = setupPlan("claude-code", { home, env, service: false }).find((p) => p.step === "mcp");
+  assert.equal(step.done, false);
+  assert.match(step.text, /in place of the connection straight to https:\/\/mcp\.parallelpreview\.com\/mcp, which brings no feedback back in Claude Code/);
+  const ran = [];
+  const result = await setup("claude-code", { home, env, service: false, exec: async (cmd, args, options = {}) => { ran.push(`${[cmd, ...args].join(" ")}${options.cwd ? ` (in ${options.cwd})` : ""}`); } });
+  assert.deepEqual(ran.slice(0, 2), ["claude mcp remove --scope user parallelpreview", "claude mcp remove --scope local parallelsandbox (in /work/app)"]);
+  assert.match(ran[2], /^claude mcp add --scope user parallelpreview -- /);
+  assert.deepEqual(result.done.find((d) => d.step === "mcp").replaced, [URL, URL]);
+
+  // Codex: the URL table and its sub-table go, other servers and settings stay.
+  const chome = tmp(), cenv = { CODEX_HOME: join(chome, ".codex"), PSBX_FEEDBACK_DIR: join(chome, "fb"), PATH: "/usr/bin" };
+  mkdirSync(cenv.CODEX_HOME, { recursive: true });
+  writeFileSync(join(cenv.CODEX_HOME, "config.toml"), `model = "gpt-5"\n\n[mcp_servers.parallelpreview]\nurl = "${URL}"\n\n[mcp_servers.parallelpreview.http_headers]\nX-Test = "1"\n\n[mcp_servers.other]\ncommand = "x"\n`);
+  assert.equal(mcpRegistered("codex", { home: chome, env: cenv }), "");
+  await setup("codex", { home: chome, env: cenv, exec: async () => {}, service: false });
+  const toml = readFileSync(join(cenv.CODEX_HOME, "config.toml"), "utf8");
+  assert.doesNotMatch(toml, /url = |http_headers/);
+  assert.match(toml, /^model = "gpt-5"\n\n\[mcp_servers\.other\]\ncommand = "x"\n\n\[mcp_servers\.parallelpreview\]\ncommand = /);
+  assert.equal(mcpRegistered("codex", { home: chome, env: cenv }), "parallelpreview");
+
+  // Cursor: the URL entry is replaced, the other server kept.
+  const uhome = tmp();
+  mkdirSync(join(uhome, ".cursor"), { recursive: true });
+  writeFileSync(join(uhome, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { parallelpreview: { url: URL }, other: { command: "x" } } }));
+  await setup("cursor", { home: uhome, env: cenv, exec: async () => {} });
+  const cursor = JSON.parse(readFileSync(join(uhome, ".cursor", "mcp.json"), "utf8"));
+  assert.equal(cursor.mcpServers.other.command, "x");
+  assert.ok(cursor.mcpServers.parallelpreview.command && !cursor.mcpServers.parallelpreview.url);
 });
 
 test("uninstall takes the hooks and the service back and keeps other settings", async () => {

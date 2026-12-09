@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "npx -y parallelpreview-mcp@0.9.4 hook --host claude-code --source plugin",
+            "command": "npx -y parallelpreview-mcp@0.9.5 hook --host claude-code --source plugin",
             "asyncRewake": true,
             "timeout": 604800
           }
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "npx -y parallelpreview-mcp@0.9.4 hook --host claude-code --source plugin",
+            "command": "npx -y parallelpreview-mcp@0.9.5 hook --host claude-code --source plugin",
             "asyncRewake": true,
             "timeout": 604800
           }

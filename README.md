@@ -66,13 +66,11 @@ The token file lives in `~/.parallelsandbox`, separately for each MCP endpoint, 
 share this sign-in and serialize refreshes with a file lock. A lost refresh response requires a new sign-in so a used
 refresh token is never replayed. Existing `PARALLELSANDBOX_API_KEY` configurations continue to work.
 
-If you never need `sandbox_sync` or `sandbox_pull`, skip this package and connect directly over HTTP, signing in with
-OAuth (run `/mcp` in Claude Code afterwards; no key needed). Over plain HTTP those two tools return an error, because
-they read and write files on your machine:
-
-```bash
-claude mcp add --transport http parallelpreview https://mcp.parallelpreview.com/mcp
-```
+ChatGPT and claude.ai connect to `https://mcp.parallelpreview.com/mcp` directly (the ParallelPreview plugin and
+connector) and bring the person's feedback back with the card they show in the conversation. Claude Code, Codex, Cursor
+and Gemini CLI need this package for that: connected straight to the URL they show no card, so feedback reaches the
+conversation only while the AI waits for it, and `sandbox_sync` and `sandbox_pull` return an error because they read and
+write files on your machine. `install <client>` puts the adapter in place of such a connection.
 
 ## Environment
 
