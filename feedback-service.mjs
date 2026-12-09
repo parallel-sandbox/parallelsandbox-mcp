@@ -4,7 +4,7 @@
 // through its own Codex queue (feedback-relay.mjs codexQueue), a Claude Code session continued with claude --resume
 // (feedback-resume.mjs). `install` sets it up with the person's consent and records that consent in run/resume.json;
 // `uninstall` removes both.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -118,8 +118,8 @@ const PROGRAM = { launchd: /(<key>ProgramArguments<\/key>\s*<array>\n)[\s\S]*?(\
 // A service the person agreed to runs the newest release an adapter on this computer runs: an adapter of a newer release
 // than the unit's puts its own release in the unit and restarts it; the rest of the unit (PATH, folders) stays as the
 // install wrote it. One adapter at a time does it (run/service-upgrade.lock, taken over after a minute); the others then
-// find the unit current.
-export async function upgradeService({ exec = (cmd, args) => run(cmd, args, { timeout: 30_000 }), uid = process.getuid?.() ?? 0, ...opts } = {}) {
+// find the unit current. The restart runs apart from the adapter (restartApart), which may be gone before it ends.
+export async function upgradeService({ restart = restartApart, uid = process.getuid?.() ?? 0, ...opts } = {}) {
   const unit = serviceUnit(opts), dir = opts.dir || defaultFeedbackDir(opts.env);
   const consent = orNull(() => readJson(resumeConsentFile(dir)));
   const text = unit && orNull(() => readFileSync(unit.file, "utf8"));
@@ -138,9 +138,20 @@ export async function upgradeService({ exec = (cmd, args) => run(cmd, args, { ti
     if (next === text) return null;
     writeFileSync(unit.file, next, { mode: 0o644 });
     writeJson(resumeConsentFile(dir), { ...consent, version: VERSION });
-    await runAll(unit.start(uid), exec);
+    await restart(unit.start(uid));
     return { from, to };
   } finally { orNull(() => unlinkSync(lock)); }
+}
+
+// restartApart runs a unit's start commands in a shell of its own session, retrying each as runAll does. The restart has
+// to outlive the adapter that asks for it: launchd's bootout ends every process of the service's job, an adapter that a
+// conversation resumed by the service started among them, and a client can close its adapter at any moment, also
+// between bootout and bootstrap; either way the service would stay stopped.
+export function restartApart(commands, { spawnImpl = spawn } = {}) {
+  const quote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+  const script = commands.map(([cmd, args, , retries = 0]) =>
+    `n=0; until ${[cmd, ...args].map(quote).join(" ")} >/dev/null 2>&1; do n=$((n+1)); [ "$n" -gt ${retries} ] && break; sleep 0.25; done`).join("\n");
+  spawnImpl("/bin/sh", ["-c", script], { detached: true, stdio: "ignore" }).unref();
 }
 
 // [command, args, mayFail, retries]: a command that fails is tried again every 250 ms, up to retries more times.

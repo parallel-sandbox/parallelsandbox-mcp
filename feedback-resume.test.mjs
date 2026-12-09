@@ -8,7 +8,7 @@ import { claudeSettingSources, runHook } from "./feedback-hook.mjs";
 import { claudeInvocation, claudeProjectName, DROP_REFUSED, followUpEntry, readResumeInfo, resumeBlocker, resumeConsentFile, resumeLogFile, startResume, toolPrefix } from "./feedback-resume.mjs";
 import { claudePlugin, directConnections, hooksInstalled, installMain, installNote, mcpRegistered, setup, setupInstructions, setupPlan } from "./feedback-install.mjs";
 import { hookCommandVersion, hookSets, isEarlierHook } from "./feedback-hook-settings.mjs";
-import { installService, pendingCredentials, runService, serviceAgreed, serviceArgs, serviceInstalled, serviceName, serviceUnit, upgradeService } from "./feedback-service.mjs";
+import { installService, pendingCredentials, restartApart, runService, serviceAgreed, serviceArgs, serviceInstalled, serviceName, serviceUnit, upgradeService } from "./feedback-service.mjs";
 
 // Hooks read the settings of the computer they run on: these tests run against an empty home.
 process.env.HOME = mkdtempSync(join(tmpdir(), "psbx-home-"));
@@ -434,10 +434,11 @@ test("an adapter of a newer release moves the agreed service to it, keeping the 
   const npx = (release) => ["/opt/node/bin/npx", "-y", `parallelpreview-mcp@${release}`, "service"];
   const ran = [];
   const exec = async (cmd, args) => { ran.push([cmd, ...args].join(" ")); };
+  const restart = (commands) => { for (const [cmd, args] of commands) ran.push([cmd, ...args].join(" ")); };
   // Installed from a terminal with its PATH; the adapter that upgrades runs with another one.
   await installService({ hosts: ["claude-code", "codex"], home, env: { PSBX_FEEDBACK_DIR: dir, PATH: "/terminal/bin:/usr/bin" }, platform: "darwin", args: npx("0.9.2"), exec, uid: 501 });
   const consentedAt = readJson(resumeConsentFile(dir)).consentedAt;
-  const adapter = { home, env: { PSBX_FEEDBACK_DIR: dir, PATH: "/app/bin" }, platform: "darwin", exec, uid: 501 };
+  const adapter = { home, env: { PSBX_FEEDBACK_DIR: dir, PATH: "/app/bin" }, platform: "darwin", restart, uid: 501 };
   ran.length = 0;
   assert.equal(await upgradeService({ ...adapter, args: npx("0.9.1") }), null, "never back to an older release");
   assert.deepEqual(await upgradeService({ ...adapter, args: npx(VERSION) }), { from: "0.9.2", to: VERSION });
@@ -452,13 +453,13 @@ test("an adapter of a newer release moves the agreed service to it, keeping the 
   assert.equal(await upgradeService({ ...adapter, args: npx(VERSION) }), null, "already on this release");
   // Without consent nothing is touched; another adapter that holds the lock does it.
   const other = tmp();
-  assert.equal(await upgradeService({ home: other, env: { PSBX_FEEDBACK_DIR: join(other, "fb") }, platform: "darwin", args: npx(VERSION), exec }), null);
+  assert.equal(await upgradeService({ home: other, env: { PSBX_FEEDBACK_DIR: join(other, "fb") }, platform: "darwin", args: npx(VERSION), restart }), null);
   await installService({ hosts: ["codex"], home: other, env: { PSBX_FEEDBACK_DIR: join(other, "fb"), PATH: "/p" }, platform: "linux", args: npx("0.9.2"), exec, uid: 501 });
   writeFileSync(join(paths(join(other, "fb")).run, "service-upgrade.lock"), "1");
-  assert.equal(await upgradeService({ home: other, env: { PSBX_FEEDBACK_DIR: join(other, "fb"), PATH: "/p" }, platform: "linux", args: npx(VERSION), exec }), null, "another adapter is at it");
+  assert.equal(await upgradeService({ home: other, env: { PSBX_FEEDBACK_DIR: join(other, "fb"), PATH: "/p" }, platform: "linux", args: npx(VERSION), restart }), null, "another adapter is at it");
   const stale = new Date(Date.now() - 120_000);
   utimesSync(join(paths(join(other, "fb")).run, "service-upgrade.lock"), stale, stale);
-  assert.deepEqual(await upgradeService({ home: other, env: { PSBX_FEEDBACK_DIR: join(other, "fb"), PATH: "/p" }, platform: "linux", args: npx(VERSION), exec }), { from: "0.9.2", to: VERSION }, "a lock left for a minute is taken over");
+  assert.deepEqual(await upgradeService({ home: other, env: { PSBX_FEEDBACK_DIR: join(other, "fb"), PATH: "/p" }, platform: "linux", args: npx(VERSION), restart }), { from: "0.9.2", to: VERSION }, "a lock left for a minute is taken over");
   assert.match(readFileSync(serviceUnit({ home: other, env: { PSBX_FEEDBACK_DIR: join(other, "fb"), PATH: "/p" }, platform: "linux" }).file, "utf8"), new RegExp(`^ExecStart=.*parallelpreview-mcp@${VERSION.replace(/\./g, "\\.")}`, "m"));
 });
 
@@ -470,6 +471,22 @@ test("launchd bootstrap is tried again while the instance bootout stopped is sti
   assert.equal(bootstraps, 3);
   const never = async (cmd, args) => { if (args[0] === "bootstrap") throw Object.assign(new Error("failed"), { stderr: "Bootstrap failed: 5: Input/output error" }); };
   await assert.rejects(installService({ hosts: ["codex"], home, env: { PSBX_FEEDBACK_DIR: dir, PATH: "/p" }, platform: "darwin", args: ["/bin/node", "/x/index.mjs", "service"], exec: never, uid: 501 }), /Bootstrap failed/);
+});
+
+test("the restart an upgrade asks for runs in a shell of its own, retrying each command, and outlives the adapter", async () => {
+  const seen = [];
+  const spawnImpl = (cmd, args, options) => { seen.push({ cmd, args, options }); return { unref: () => seen.push("unref") }; };
+  restartApart([["launchctl", ["bootout", "gui/501/x"], true], ["launchctl", ["bootstrap", "gui/501", "/a b/x.plist"], false, 20]], { spawnImpl });
+  assert.equal(seen[0].cmd, "/bin/sh");
+  assert.deepEqual(seen[0].options, { detached: true, stdio: "ignore" }, "its own session: the service's bootout does not end it");
+  assert.equal(seen[1], "unref", "the adapter does not wait for it");
+  assert.match(seen[0].args[1], /'launchctl' 'bootout' 'gui\/501\/x'[^\n]*\[ "\$n" -gt 0 \][\s\S]*'launchctl' 'bootstrap' 'gui\/501' '\/a b\/x\.plist'[^\n]*\[ "\$n" -gt 20 \]/);
+  // For real: the second command fails twice before it goes through, and the shell finishes after this call returned.
+  const dir = tmp(), count = join(dir, "count"), first = join(dir, "first");
+  restartApart([["/bin/sh", ["-c", `echo one > '${first}'`], true], ["/bin/sh", ["-c", `c=$(cat '${count}' 2>/dev/null || echo 0); echo $((c+1)) > '${count}'; [ "$c" -ge 2 ]`], false, 20]]);
+  for (let i = 0; i < 60 && readFileSync(count, { flag: "a+" }).toString().trim() !== "3"; i++) await sleep(100);
+  assert.equal(readFileSync(first, "utf8").trim(), "one");
+  assert.equal(readFileSync(count, "utf8").trim(), "3");
 });
 
 // ---------- a follow-up is in a conversation once ----------

@@ -2377,7 +2377,7 @@ if (connect) {
   stdioReady = true;
   // Without a connection yet: keep connecting, or start the sign-in (it opens the browser) while the client works.
   if (!connected) startConnecting();
-  upgradeService().then((r) => r && log(`background service now runs ${r.to} (was ${r.from})`), (err) => log(`background service not upgraded: ${err.message}`));
+  upgradeService().then((r) => r && log(`background service restarting on ${r.to} (was ${r.from})`), (err) => log(`background service not upgraded: ${err.message}`));
 }
 
 export { AGENT_ID, archiveCommit, baselineDest, boxRel, cleanRefusal, copyInto, depsPlan, dropIgnored, gitFileList, globMatcher, ignoredTopLevel, largestDirs, localTool, matchStartedBox, networkCode, networkFailure, onlyList, presence, pruneEntries, pull as pullTool, repoName, reviewWaitBudget, setBoxExecForTest, setBoxGetForTest, staleEntries, staleSyncWarning, startPresence, sync as syncTool, toolsHash, treeFileList, uncommittedPaths, unpackDirectory, watchForExit, workRel };
