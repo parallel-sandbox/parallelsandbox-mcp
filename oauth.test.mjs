@@ -218,7 +218,7 @@ async function until(check, timeout = 5_000) {
 }
 
 // Codex reads the tool list once, when the conversation starts (12/8: a conversation started before sign-in finished had
-// only parallelsandbox_connect all day). Every tool is listed from the start; a call before sign-in hands out the link,
+// only parallelpreview_connect all day). Every tool is listed from the start; a call before sign-in hands out the link,
 // and after sign-in the same client, without listing again, calls the tools.
 const catalogueNames = JSON.parse(readFileSync(new URL("./tools.json", import.meta.url), "utf8")).tools.map((t) => t.name);
 
@@ -234,13 +234,13 @@ test("before sign-in every tool is listed and a call returns the sign-in link; a
     client.setNotificationHandler(ToolListChangedNotificationSchema, () => { changed = true; });
     const before = (await client.listTools()).tools.map((t) => t.name);
     assert.ok(["sandbox_start", "sandbox_review", "sandbox_report", "sandbox_sync"].every((n) => before.includes(n)), before.join(" "));
-    assert.deepEqual(before, [...catalogueNames, "parallelsandbox_connect"]);
+    assert.deepEqual(before, [...catalogueNames, "parallelpreview_connect"]);
     const url = await until(() => f.session.status());
     const early = await client.callTool({ name: "sandbox_list", arguments: {} });
     assert.equal(early.isError, true);
     assert.ok(early.content[0].text.includes(url), early.content[0].text);
     assert.match(early.content[0].text, /call sandbox_list again/);
-    const pending = await client.callTool({ name: "parallelsandbox_connect", arguments: {} });
+    const pending = await client.callTool({ name: "parallelpreview_connect", arguments: {} });
     assert.ok(pending.content[0].text.includes(url));
     await fetch(url);
     assert.equal((await client.callTool({ name: "sandbox_list", arguments: {} })).content[0].text, "boxes listed", "the tool listed before sign-in works without listing again");
@@ -259,7 +259,7 @@ test("with a saved sign-in the adapter connects before it answers, and lists and
     await f.session.ensureLogin();
     client = await adapter(f);
     assert.match(client.getInstructions(), /^Give boxes a goal\.\n/, "the live instructions, then the setup this computer still needs");
-    assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ["sandbox_list", "parallelsandbox_connect"]);
+    assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ["sandbox_list", "parallelpreview_connect"]);
   } finally { await client?.close(); await f.close(); }
 });
 
@@ -292,7 +292,7 @@ test("a rejected saved refresh opens sign-in while stdio stays available", async
     client = await adapter(f);
     const url = await until(() => f.session.status());
     assert.equal(f.rotates, 1);
-    assert.deepEqual((await client.listTools()).tools.map((t) => t.name), [...catalogueNames, "parallelsandbox_connect"]);
+    assert.deepEqual((await client.listTools()).tools.map((t) => t.name), [...catalogueNames, "parallelpreview_connect"]);
     await fetch(url);
     await until(async () => (await client.listTools()).tools.some((t) => t.name === "sandbox_list"));
     assert.equal((await client.callTool({ name: "sandbox_list", arguments: {} })).content[0].text, "boxes listed");

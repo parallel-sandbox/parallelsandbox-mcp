@@ -1933,10 +1933,10 @@ const feedbackRoute = connect && !managedSession && !feedbackHost ? createFeedba
   apiUrl: API_URL, mcpUrl: MCP_URL, agentId: AGENT_ID, authorizedFetch, headers: remoteHeaders, log,
 }) : null;
 // Directory review (Claude, OpenAI) wants a title and all three hints on every tool: sign-in changes only this adapter's own token store.
-const connectTool = { name: "parallelsandbox_connect", description: "Start ParallelPreview sign-in, or report its status. While sign-in is pending the result has a link for the person to sign in and allow their AI tool; once they finish, the next call completes the connection.", inputSchema: { type: "object", properties: {} }, annotations: { title: "Connect ParallelPreview", readOnlyHint: false, destructiveHint: false, openWorldHint: false } };
+const connectTool = { name: "parallelpreview_connect", description: "Start ParallelPreview sign-in, or report its status. While sign-in is pending the result has a link for the person to sign in and allow their AI tool; once they finish, the next call completes the connection.", inputSchema: { type: "object", properties: {} }, annotations: { title: "Connect ParallelPreview", readOnlyHint: false, destructiveHint: false, openWorldHint: false } };
 // What the instructions say while not connected: the tools are listed, and how a call gets through.
 function notConnectedInstructions() {
-  if (oauth && !oauth.hasTokens()) return "ParallelPreview is not signed in on this computer yet. Its tools are listed; the first call returns a sign-in link for the person (parallelsandbox_connect returns it too). After they sign in, call the tool again: this conversation keeps working with them.";
+  if (oauth && !oauth.hasTokens()) return "ParallelPreview is not signed in on this computer yet. Its tools are listed; the first call returns a sign-in link for the person (parallelpreview_connect returns it too). After they sign in, call the tool again: this conversation keeps working with them.";
   return "ParallelPreview is connecting. Its tools are listed; a call made before the connection is up waits for it briefly, and otherwise says why it could not connect.";
 }
 // The sign-in link of a sign-in in progress; it takes a moment to appear after the sign-in starts.
@@ -2258,7 +2258,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
   tellRemoteWhoIsCalling();
   const { name, arguments: args } = req.params;
   if (claudeChannel?.handlesTool(name)) return await claudeChannel.handleTool(name, args || {});
-  if (oauth && name === "parallelsandbox_connect") {
+  if (oauth && name === "parallelpreview_connect") {
     const waiting = await awaitConnection(name);
     return textResult(waiting || "ParallelPreview is connected. Its sandbox_* and logs_* tools are ready.");
   }

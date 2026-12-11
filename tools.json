@@ -208,7 +208,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "description": "One short sentence, in the human's language, saying what this build is for; the person watching sees it in their app instead of the raw command. It stays on the box's timeline for 7 days, shown to everyone who opens the box: if you will hand it to someone who reads another language, write it in theirs"
+            "description": "One short sentence, in English (the language the person reads), saying what this build is for; the person watching sees it in their app instead of the raw command. It stays on the box's timeline for 7 days, shown to everyone who opens the box: if you will hand it to someone who reads another language, write it in theirs"
           }
         },
         "required": [
@@ -521,7 +521,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "description": "One short sentence, in the human's language, saying what this step is for (\"build the refund service\"). The person watching sees it in their app instead of the raw command, as what the box is doing right now. It stays on the box's timeline for 7 days (30 when the step leaves a screenshot), shown to everyone who opens the box: if you will hand it to someone who reads another language (a reviewer, a client), write it in theirs. sandbox_review with clearActivity hides the earlier steps"
+            "description": "One short sentence, in English (the language the person reads), saying what this step is for (\"build the refund service\"). The person watching sees it in their app instead of the raw command, as what the box is doing right now. It stays on the box's timeline for 7 days (30 when the step leaves a screenshot), shown to everyone who opens the box: if you will hand it to someone who reads another language (a reviewer, a client), write it in theirs. sandbox_review with clearActivity hides the earlier steps"
           }
         },
         "required": [
@@ -549,19 +549,19 @@
           },
           "task": {
             "type": "string",
-            "description": "What you ran in the box, in the human's language: type checks, unit tests, go build, a dev server, screen checks on web or Android, docker build"
+            "description": "What you ran in the box, in English (the language the person reads): type checks, unit tests, go build, a dev server, screen checks on web or Android, docker build"
           },
           "usage": {
             "type": "string",
-            "description": "How you used it, in the human's language: which tools in what order (sandbox_start, sandbox_sync, sandbox_exec, ...), environment, size, devices, workarounds you set up"
+            "description": "How you used it, in English (the language the person reads): which tools in what order (sandbox_start, sandbox_sync, sandbox_exec, ...), environment, size, devices, workarounds you set up"
           },
           "problems": {
             "type": "string",
-            "description": "What went wrong, in the human's language: exact error messages, how long you were stuck, how you got around it. Write \"none\" if nothing did"
+            "description": "What went wrong, in English (the language the person reads): exact error messages, how long you were stuck, how you got around it. Write \"none\" if nothing did"
           },
           "suggestions": {
             "type": "string",
-            "description": "What ParallelPreview should change so the next agent does not hit the same thing, in the human's language"
+            "description": "What ParallelPreview should change so the next agent does not hit the same thing, in English (the language the person reads)"
           }
         },
         "required": [
@@ -1094,7 +1094,7 @@
           "note": {
             "type": "string",
             "maxLength": 200,
-            "description": "With record start: what this recording tests, in the human's language (\"Pay for the cart with a gift voucher\"); the person's app shows it above the recording"
+            "description": "With record start: what this recording tests, in English (the language the person reads) (\"Pay for the cart with a gift voucher\"); the person's app shows it above the recording"
           }
         },
         "required": [
@@ -1117,12 +1117,12 @@
           "name": {
             "type": "string",
             "maxLength": 60,
-            "description": "What this box is for, in the human's language (\"membercenter refund flow\"). Shown as the card title in their app; without it they only see the box id"
+            "description": "What this box is for, in English (the language the person reads) (\"membercenter refund flow\"). Shown as the card title in their app; without it they only see the box id"
           },
           "goal": {
             "type": "string",
             "maxLength": 500,
-            "description": "Why this box exists and what done looks like, one or two sentences in the human's language (\"Make the member center refund button post the refund to the ledger; done when a refund goes through end to end in the browser\"). Shown on the box's card in their app, and returned by sandbox_status so another conversation can finish the work if this one is closed"
+            "description": "Why this box exists and what done looks like, one or two sentences in English (the language the person reads) (\"Make the member center refund button post the refund to the ledger; done when a refund goes through end to end in the browser\"). Shown on the box's card in their app, and returned by sandbox_status so another conversation can finish the work if this one is closed"
           },
           "project": {
             "type": "string",

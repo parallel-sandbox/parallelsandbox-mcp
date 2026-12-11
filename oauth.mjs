@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { discoverOAuthServerInfo, exchangeAuthorization, refreshAuthorization, registerClient, startAuthorization } from "@modelcontextprotocol/sdk/client/auth.js";
 
 export class LoginRequired extends Error {
-  constructor() { super("Sign in to ParallelPreview to connect. Call parallelsandbox_connect for the sign-in link."); }
+  constructor() { super("Sign in to ParallelPreview to connect. Call parallelpreview_connect for the sign-in link."); }
 }
 
 function alive(pid) {
@@ -276,7 +276,7 @@ export class OAuthSession {
         state.login = { pid: process.pid, url: authorizationUrl.href };
         this.write(state);
         this.log("Sign in to ParallelPreview:", authorizationUrl.href);
-        timer = setTimeout(() => fail(new Error("ParallelPreview sign-in timed out. Call parallelsandbox_connect to try again.")), 5 * 60_000);
+        timer = setTimeout(() => fail(new Error("ParallelPreview sign-in timed out. Call parallelpreview_connect to try again.")), 5 * 60_000);
         // Opening a browser may wait for its final page, which now waits for token exchange.
         Promise.resolve().then(() => this.open(authorizationUrl.href)).catch(fail);
         const authorizationCode = await callback;

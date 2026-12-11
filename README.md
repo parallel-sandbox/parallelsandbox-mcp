@@ -58,8 +58,8 @@ npx skills add parallel-sandbox/parallelsandbox-mcp
 The plugin and the extension start `npx -y parallelpreview-mcp@<version>`, pinned to the release they come with.
 
 The first connection starts immediately, then opens the browser for OAuth. Until sign-in finishes, the
-`parallelsandbox_connect` tool returns the sign-in link. Afterwards the adapter announces its sandbox and log tools;
-clients that do not reload tool lists need to reconnect once. Call `parallelsandbox_connect` again to check status or
+`parallelpreview_connect` tool returns the sign-in link. Afterwards the adapter announces its sandbox and log tools;
+clients that do not reload tool lists need to reconnect once. Call `parallelpreview_connect` again to check status or
 retry a cancelled sign-in. Sign-in waits five minutes before a retry is needed.
 
 The token file lives in `~/.parallelsandbox`, separately for each MCP endpoint, with mode 0600. Multiple conversations

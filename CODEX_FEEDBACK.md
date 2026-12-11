@@ -43,6 +43,6 @@ From 0.9.3 Codex feedback does not use hooks. A remaining `hook --host codex` en
 `npx -y parallelpreview-mcp install codex` takes those hooks out. The experimental App Server bridge
 (`PSBX_FEEDBACK_HOST=codex`, `parallelpreview-codex-hook`) was removed with it.
 
-Before 0.9.3 the adapter also listed only `parallelsandbox_connect` until sign-in finished, and Codex, which reads the
+Before 0.9.3 the adapter also listed only its connect tool until sign-in finished, and Codex, which reads the
 tool list once, then had no `sandbox_*` tools for the rest of that conversation. The adapter now lists every tool from
 the start (README, "It lists every tool from the start").
